@@ -811,9 +811,61 @@ function renderQR(phone, amount, ref) {
     new QRious({
         element: document.getElementById('qrCanvas'),
         value: str,
-        size: 200,
+        size: 288,
         level: 'M'
     });
+}
+
+function downloadQRCode(orderId, amount, paynowNumber) {
+    const sourceCanvas = document.getElementById('qrCanvas');
+    if (!sourceCanvas || !paynowNumber) {
+        customAlert('QR code is not available to download.');
+        return;
+    }
+
+    const qrSize = 320;
+    const padding = 40;
+    const footerHeight = 84;
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = qrSize + padding * 2;
+    exportCanvas.height = qrSize + padding * 2 + footerHeight;
+    const ctx = exportCanvas.getContext('2d');
+
+    // Solid white background with quiet zone for reliable bank QR scanning
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+    const tempCanvas = document.createElement('canvas');
+    const qrString = generatePayNowString(paynowNumber, amount, orderId);
+    new QRious({
+        element: tempCanvas,
+        value: qrString,
+        size: qrSize,
+        level: 'M'
+    });
+
+    ctx.drawImage(tempCanvas, padding, padding, qrSize, qrSize);
+
+    const maxWidth = exportCanvas.width - 32;
+    const formattedAmount = amount && !isNaN(parseFloat(amount)) ? parseFloat(amount).toFixed(2) : amount;
+
+    ctx.fillStyle = '#6B21A8';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`PayNow: $${formattedAmount}`, exportCanvas.width / 2, qrSize + padding * 2 + 4, maxWidth);
+
+    ctx.fillStyle = '#374151';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(`To: ${paynowNumber}`, exportCanvas.width / 2, qrSize + padding * 2 + 30, maxWidth);
+    ctx.fillText(`Ref: ${orderId}`, exportCanvas.width / 2, qrSize + padding * 2 + 52, maxWidth);
+
+    const safeOrderId = String(orderId || 'order').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const link = document.createElement('a');
+    link.download = `PayNow_QR_${safeOrderId}.png`;
+    link.href = exportCanvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
 }
 
 function fileToBase64(file) {
@@ -2414,7 +2466,13 @@ async function renderPaymentPage(container, params) {
                         <p class="text-sm text-gray-600 dark:text-gray-400 mb-4"><span class="font-bold text-purple-700 dark:text-purple-400 text-base">PayNow</span> using the QR code below.</p>
                         
                         <div class="flex items-center gap-4">
-                            <canvas id="qrCanvas" class="w-32 h-32 bg-white p-1 rounded"></canvas>
+                            <div class="flex flex-col items-center gap-2 shrink-0">
+                                <canvas id="qrCanvas" class="w-36 h-36 bg-white p-1.5 rounded-lg border border-gray-200 dark:border-gray-700 shadow-xs"></canvas>
+                                <button type="button" id="downloadQrBtn" onclick="downloadQRCode('${escapeHTML(params.orderId).replace(/'/g, "\\'")}', '${escapeHTML(String(params.amount)).replace(/'/g, "\\'")}', '${escapeHTML(store.paynowNumber || '').replace(/'/g, "\\'")}')" class="w-full inline-flex items-center justify-center gap-1.5 text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-900/40 hover:bg-purple-100 dark:hover:bg-purple-900/70 border border-purple-300 dark:border-purple-700 px-2.5 py-1.5 rounded-lg transition-all active:scale-95 whitespace-nowrap shadow-xs">
+                                    <i class="fas fa-download text-[11px]"></i>
+                                    <span>Download QR Code</span>
+                                </button>
+                            </div>
                             <div>
                                 <p class="text-sm">Pay: <span class="text-xl font-bold text-purple-700 dark:text-purple-400">$${params.amount}</span></p>
                                 <p class="text-sm break-all">To: <span class="font-mono font-bold">${store.paynowNumber || 'Not Set'}</span></p>
