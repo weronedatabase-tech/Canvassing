@@ -33,7 +33,8 @@ function getConfig() {
 }
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const CACHE_DIR = process.env.LOCAL_CACHE_DIR || __dirname;
 
 app.use(cors());
 app.use(bodyParser.json({ limit: '50mb' }));
@@ -160,8 +161,8 @@ app.post('/api/gas', async (req, res) => {
     
     if (req.body && req.body.action === 'INIT' && data && data.success) {
       try {
-        fs.writeFileSync(path.join(__dirname, `init_${APP_ENV}.json`), JSON.stringify(data, null, 2));
-        fs.writeFileSync(path.join(__dirname, 'init.json'), JSON.stringify(data, null, 2));
+        fs.writeFileSync(path.join(CACHE_DIR, `init_${APP_ENV}.json`), JSON.stringify(data, null, 2));
+        fs.writeFileSync(path.join(CACHE_DIR, 'init.json'), JSON.stringify(data, null, 2));
       } catch (saveErr) {}
     }
     
@@ -170,8 +171,8 @@ app.post('/api/gas', async (req, res) => {
     console.error("GAS Proxy Error:", error);
     if (req.body && req.body.action === 'INIT') {
       try {
-        const envInitPath = path.join(__dirname, `init_${APP_ENV}.json`);
-        const initPath = path.join(__dirname, 'init.json');
+        const envInitPath = path.join(CACHE_DIR, `init_${APP_ENV}.json`);
+        const initPath = path.join(CACHE_DIR, 'init.json');
         const pathToUse = fs.existsSync(envInitPath) ? envInitPath : (fs.existsSync(initPath) ? initPath : null);
         if (pathToUse) {
           console.log(`Serving cached fallback ${path.basename(pathToUse)}`);

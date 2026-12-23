@@ -1,0 +1,7 @@
+node_modules/
+local-drive/
+.env
+.DS_Store
+*.log
+init_Prod.json
+init_Exp.json

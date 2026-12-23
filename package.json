@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
+    "local": "node local-dev/local-server.js",
+    "local:demo": "node local-dev/local-server.js --demo",
+    "local:reset": "node local-dev/seed-drive.js --force",
     "build": "echo 'No build needed'",
     "lint": "node -c server.js"
   },
