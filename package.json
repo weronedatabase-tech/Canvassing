@@ -10,15 +10,21 @@
     "local": "node local-dev/local-server.js",
     "local:demo": "node local-dev/local-server.js --demo",
     "local:reset": "node local-dev/seed-drive.js --force",
-    "build": "echo 'No build needed'",
-    "lint": "node -c server.js"
+    "build:css": "npx tailwindcss -i ./frontend/css/tailwind-input.css -o ./frontend/css/tailwind.css --minify",
+    "build": "npm run build:css",
+    "lint": "node -c server.js && node -c backend/Code.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "body-parser": "^2.3.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.19"
   }
 }

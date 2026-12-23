@@ -16,6 +16,7 @@
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
+import net from 'net';
 import { fork, spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import express from 'express';
@@ -240,6 +241,23 @@ app.get('/__local/events', (req, res) => {
   req.on('close', () => sseClients.delete(res));
 });
 
+function triggerWorkerCacheFlush() {
+  return new Promise((resolve) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: INTERNAL_PORT,
+      path: '/api/cache/flush',
+      method: 'POST',
+      headers: { 'Content-Length': 0 }
+    }, (res) => {
+      res.resume();
+      res.on('end', resolve);
+    });
+    req.on('error', resolve);
+    req.end();
+  });
+}
+
 // Reset local Drive & Sheets endpoint
 app.post('/__local/reset-drive', async (req, res) => {
   try {
@@ -248,6 +266,7 @@ app.post('/__local/reset-drive', async (req, res) => {
     if (workerProc && workerProc.connected) {
       workerProc.send({ type: 'flush-gas-cache' });
     }
+    await triggerWorkerCacheFlush();
     broadcastLocalEvent('reload', { file: 'local-drive (reset)' });
     res.json({ success: true, ...result });
   } catch (err) {
@@ -552,9 +571,13 @@ app.get('/local-drive/files/:id', (req, res) => {
 // STATIC FRONTEND SERVING (IN-MEMORY LOCAL URL REWRITING)
 // =========================================================
 
-// Rewrite Google Drive image/PDF URLs in /js/app.js in memory only so source stays 100% production-ready
-app.get('/js/app.js', (req, res) => {
-  let src = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'app.js'), 'utf8');
+// Rewrite Google Drive image/PDF URLs in all /js/*.js modules in memory only
+app.get('/js/:file', (req, res, next) => {
+  const file = path.basename(String(req.params.file || ''));
+  if (!file.endsWith('.js')) return next();
+  const abs = path.join(ROOT_DIR, 'frontend', 'js', file);
+  if (!fs.existsSync(abs)) return next();
+  let src = fs.readFileSync(abs, 'utf8');
   src = src
     .replace(/https:\/\/lh3\.googleusercontent\.com\/d\//g, '/local-drive/files/')
     .replace(/https:\/\/drive\.google\.com\/file\/d\/(\$\{[^}]+\})\/view/g, '/local-drive/files/$1');
@@ -650,11 +673,12 @@ function setupWatchers() {
 
   watchSafe(path.join(ROOT_DIR, 'backend'), (evt, filename) => {
     if (filename === 'Code.js' || filename === 'config.js') {
-      debounced(`backend:${filename}`, 180, () => {
+      debounced(`backend:${filename}`, 180, async () => {
         console.log(`[LOCAL PREVIEW] backend/${filename} updated — hot-reloading simulated GAS...`);
         if (workerProc && workerProc.connected) {
           workerProc.send({ type: 'reload-gas' });
         }
+        await triggerWorkerCacheFlush();
         broadcastLocalEvent('backend-reloaded', { file: `backend/${filename}` });
       });
     }
@@ -674,9 +698,32 @@ function openBrowserUrl(targetUrl) {
 }
 
 // =========================================================
-// STARTUP & GRACEFUL SHUTDOWN
+// HTTP SERVER + RAW WEBSOCKET TUNNEL PROXY TO server.js
 // =========================================================
 const server = http.createServer(app);
+
+server.on('upgrade', (req, clientSocket, head) => {
+  const targetSocket = net.connect(INTERNAL_PORT, '127.0.0.1', () => {
+    let rawReq = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const key = req.rawHeaders[i];
+      const val = key.toLowerCase() === 'host' ? `127.0.0.1:${INTERNAL_PORT}` : req.rawHeaders[i + 1];
+      rawReq += `${key}: ${val}\r\n`;
+    }
+    rawReq += '\r\n';
+    targetSocket.write(rawReq);
+    if (head && head.length > 0) targetSocket.write(head);
+    targetSocket.pipe(clientSocket);
+    clientSocket.pipe(targetSocket);
+  });
+
+  const cleanup = () => {
+    try { clientSocket.destroy(); } catch {}
+    try { targetSocket.destroy(); } catch {}
+  };
+  targetSocket.on('error', cleanup);
+  clientSocket.on('error', cleanup);
+});
 
 async function boot() {
   startWorker();

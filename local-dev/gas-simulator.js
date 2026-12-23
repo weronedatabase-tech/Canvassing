@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
+import crypto from 'crypto';
 import {
   LocalDriveStore,
   ROOT_DIR,
@@ -179,6 +180,13 @@ export class LocalGasSimulator {
     const Utilities = {
       formatDate: (date, timeZone, format) => formatDateInTz(date, timeZone, format),
       base64Decode: (str) => Buffer.from(String(str || ''), 'base64'),
+      base64Encode: (bytes) => Buffer.from(bytes || '').toString('base64'),
+      base64EncodeWebSafe: (bytes) => Buffer.from(bytes || '').toString('base64url'),
+      getUuid: () => crypto.randomUUID(),
+      computeHmacSha256Signature: (value, key) => {
+        const digest = crypto.createHmac('sha256', String(key || '')).update(String(value || ''), 'utf8').digest();
+        return Array.from(digest, (b) => (b > 127 ? b - 256 : b));
+      },
       newBlob: (bytes, contentType, name) => {
         const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || '');
         return {

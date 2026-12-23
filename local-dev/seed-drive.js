@@ -56,7 +56,8 @@ const STORES_REGISTRY_HEADERS = [
   'SummaryImageName',
   'SummaryPdfId',
   'SummaryPdfName',
-  'SheetId'
+  'SheetId',
+  'SupportWhatsApp'
 ];
 
 function makeSvgCard(title, subtitle, bg1, bg2, emoji = '🎁', width = 800, height = 400) {
@@ -141,7 +142,7 @@ export function seedLocalDrive({ force = false } = {}) {
         { id: 'prod_cny_1', name: 'Golden Pineapple Tarts (Tub)', description: 'Melt-in-your-mouth buttery crust filled with handmade caramelized pineapple jam (320g).', price: 18.00, emoji: '🍍', bg1: '#d97706', bg2: '#fbbf24' },
         { id: 'prod_cny_2', name: 'Crispy Love Letters (Tin)', description: 'Traditional charcoal-grilled coconut egg rolls in a festive keepsake tin (400g).', price: 15.50, emoji: '🥠', bg1: '#b45309', bg2: '#f97316' },
         { id: 'prod_cny_3', name: 'Honey Butter Cornflakes', description: 'Crunchy golden cornflakes glazed with wildflower honey and toasted sesame (250g).', price: 12.00, emoji: '🍯', bg1: '#ca8a04', bg2: '#facc15' },
-        { id: 'prod_cny_4', name: 'Artisan Pork Bak Kwa (500g)', description: 'Smoky barbecued slices vacuum-packed individually for freshness.', price: 28.00, emoji: '🧧', bg1: '#991b1b', bg2: '#ef4444' }
+        { id: 'prod_cny_4', name: 'Artisan Pork Bak Kwa (500g)', description: 'Smoky barbecued slices vacuum-packed individually for freshness.', price: 28.00, emoji: '🧧', bg1: '#991b1b', bg2: '#ef4444', stockLimit: 50 }
       ],
       sampleOrders: [
         {
@@ -318,7 +319,9 @@ export function seedLocalDrive({ force = false } = {}) {
         name: p.name,
         description: p.description,
         price: p.price,
-        imageId: imgRec ? imgRec.id : ''
+        imageId: imgRec ? imgRec.id : '',
+        isAvailable: p.isAvailable !== false,
+        stockLimit: p.stockLimit || null
       };
     });
     fs.writeFileSync(
@@ -375,7 +378,8 @@ export function seedLocalDrive({ force = false } = {}) {
       '',
       '',
       '',
-      sheetRec ? sheetRec.id : ''
+      sheetRec ? sheetRec.id : '',
+      m.def.supportWhatsApp || '91234567'
     ]);
   }
 

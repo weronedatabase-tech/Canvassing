@@ -1,0 +1,159 @@
+import { escapeHTML } from './state.js';
+
+export function showLoading(show, text = 'Processing...') {
+  const el = document.getElementById('loadingOverlay');
+  const txt = document.getElementById('loadingText');
+  if (txt) txt.innerText = text;
+  if (!el) return;
+  if (show) el.classList.remove('hidden');
+  else el.classList.add('hidden');
+}
+
+export function showToast(message, tone = 'info') {
+  let host = document.getElementById('toastContainer');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'toastContainer';
+    host.className = 'fixed top-16 right-4 z-[110] flex flex-col gap-2 max-w-xs w-full pointer-events-none';
+    document.body.appendChild(host);
+  }
+  const palette = {
+    success: 'bg-emerald-600 text-white border-emerald-500',
+    error: 'bg-red-600 text-white border-red-500',
+    warning: 'bg-amber-600 text-white border-amber-500',
+    info: 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900 border-gray-700'
+  }[tone] || 'bg-gray-900 text-white border-gray-700';
+
+  const toast = document.createElement('div');
+  toast.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl shadow-lg border text-xs font-bold fade-in ${palette}`;
+  toast.textContent = String(message || '');
+  host.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.25s ease';
+    setTimeout(() => toast.remove(), 260);
+  }, 2800);
+}
+
+export function customAlert(msg) {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60';
+    div.innerHTML = `
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-3">Notice</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6 break-words"></p>
+        <div class="flex justify-end">
+          <button class="bg-gray-900 text-white dark:bg-white dark:text-black px-4 py-2 rounded-lg text-sm font-bold w-full" id="ca-ok">OK</button>
+        </div>
+      </div>
+    `;
+    div.querySelector('p').textContent = String(msg ?? '');
+    document.body.appendChild(div);
+    div.querySelector('#ca-ok').onclick = () => { div.remove(); resolve(); };
+  });
+}
+
+export function customConfirm(msg) {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60';
+    div.innerHTML = `
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-3">Confirm Action</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6 break-words"></p>
+        <div class="flex justify-end gap-3">
+          <button class="flex-1 bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold" id="cc-cancel">Cancel</button>
+          <button class="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold" id="cc-ok">Confirm</button>
+        </div>
+      </div>
+    `;
+    div.querySelector('p').textContent = String(msg ?? '');
+    document.body.appendChild(div);
+    div.querySelector('#cc-cancel').onclick = () => { div.remove(); resolve(false); };
+    div.querySelector('#cc-ok').onclick = () => { div.remove(); resolve(true); };
+  });
+}
+
+export function paymentConfirmPrompt() {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60';
+    div.innerHTML = `
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-3">Confirm Payment</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6">Do you want to send a "Payment Confirmed" email to the customer?</p>
+        <div class="flex flex-col gap-2">
+          <button class="w-full bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="pc-send">Yes, Confirm &amp; Send Email</button>
+          <button class="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="pc-no-send">Yes, Confirm (No Email)</button>
+          <button class="w-full bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold mt-2 transition-colors" id="pc-cancel">Cancel</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+    div.querySelector('#pc-send').onclick = () => { div.remove(); resolve({ confirm: true, sendEmail: true }); };
+    div.querySelector('#pc-no-send').onclick = () => { div.remove(); resolve({ confirm: true, sendEmail: false }); };
+    div.querySelector('#pc-cancel').onclick = () => { div.remove(); resolve({ confirm: false }); };
+  });
+}
+
+export function editConfirmPrompt(isPaid) {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60';
+    div.innerHTML = `
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-3">Save Changes</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6">How would you like to notify the customer about this update?</p>
+        <div class="flex flex-col gap-2">
+          ${isPaid ? '<button class="w-full bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="ec-send-confirmed">Send "Payment Confirmed" Email</button>' : ''}
+          <button class="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="ec-send-update">Send "Order Updated" Email</button>
+          <button class="w-full bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="ec-no-send">Do not send email</button>
+          <button class="w-full bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold mt-2 transition-colors" id="ec-cancel">Cancel</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+    if (isPaid) {
+      div.querySelector('#ec-send-confirmed').onclick = () => { div.remove(); resolve({ proceed: true, type: 'CONFIRMED' }); };
+    }
+    div.querySelector('#ec-send-update').onclick = () => { div.remove(); resolve({ proceed: true, type: 'UPDATE' }); };
+    div.querySelector('#ec-no-send').onclick = () => { div.remove(); resolve({ proceed: true, type: 'NONE' }); };
+    div.querySelector('#ec-cancel').onclick = () => { div.remove(); resolve({ proceed: false }); };
+  });
+}
+
+export function exportConfirmPrompt(unpaidOrders) {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4';
+    div.innerHTML = `
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-2xl w-full border border-gray-200 dark:border-gray-800 max-h-[90vh] flex flex-col">
+        <h3 class="text-lg font-bold mb-2 text-amber-600"><i class="fas fa-exclamation-triangle"></i> Unpaid Orders Detected</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-4">The following orders have not been marked as paid. Select any you want to <strong>INCLUDE</strong> in the vendor export.</p>
+        <div class="flex-1 overflow-y-auto mb-4 border border-gray-300 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 p-2 space-y-2">
+          ${unpaidOrders.map((o) => `
+            <label class="flex items-start gap-3 p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded cursor-pointer transition-colors">
+              <input type="checkbox" class="export-include-cb w-5 h-5 rounded text-blue-600 accent-blue-600 shrink-0 mt-0.5" value="${escapeHTML(o.orderId)}">
+              <div class="flex-1 min-w-0">
+                <p class="font-bold text-sm break-words">${escapeHTML(o.customer)} (${escapeHTML(o.orderId)})</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 break-words">$${o.total.toFixed(2)} - ${o.items.map((i) => `${i.qty}x ${escapeHTML(i.name)}`).join(', ')}</p>
+              </div>
+            </label>
+          `).join('')}
+        </div>
+        <div class="flex gap-2 shrink-0">
+          <button class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="ex-cancel">Cancel Export</button>
+          <button class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="ex-proceed">Proceed to Export</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+    div.querySelector('#ex-cancel').onclick = () => { div.remove(); resolve(null); };
+    div.querySelector('#ex-proceed').onclick = () => {
+      const included = Array.from(div.querySelectorAll('.export-include-cb:checked')).map((cb) => cb.value);
+      div.remove();
+      resolve(included);
+    };
+  });
+}
