@@ -10,7 +10,6 @@ import {
   handleCartCheckout,
   handleCustTypeChange,
   handleOrderSubmit,
-  cancelPendingOrder,
   handlePaymentSubmit,
   verifyPendingOrders,
   openOrderLookupModal
@@ -80,7 +79,6 @@ Object.assign(window, {
   handleCartCheckout,
   handleCustTypeChange,
   handleOrderSubmit,
-  cancelPendingOrder,
   handlePaymentSubmit,
   openOrderLookupModal,
   togglePassword,

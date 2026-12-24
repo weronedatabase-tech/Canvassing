@@ -4,6 +4,7 @@ import { LiveSync } from './live-sync.js';
 import { customAlert } from './ui.js';
 import {
   renderLanding,
+  renderMyOrdersPage,
   renderStoreInfo,
   renderStoreShop,
   renderCartPage,
@@ -46,6 +47,7 @@ export async function renderView(view, params = {}) {
   container.innerHTML = '';
 
   if (view === 'landing') await renderLanding(container);
+  else if (view === 'my_orders') await renderMyOrdersPage(container);
   else if (view === 'store_info') await renderStoreInfo(container, params.id);
   else if (view === 'store_shop') await renderStoreShop(container, params.id);
   else if (view === 'cart') await renderCartPage(container);
@@ -60,7 +62,8 @@ export async function renderView(view, params = {}) {
 export const Router = {
   navigate: async (view, params = {}) => {
     let path = '/';
-    if (view === 'store_info') path = `/store/${params.id}/info`;
+    if (view === 'my_orders') path = '/my-orders';
+    else if (view === 'store_info') path = `/store/${params.id}/info`;
     else if (view === 'store_shop') path = `/store/${params.id}/shop`;
     else if (view === 'cart') path = '/cart';
     else if (view === 'checkout') path = '/checkout';
@@ -83,7 +86,9 @@ export const Router = {
     let view = 'landing';
     let params = {};
 
-    if (path.startsWith('/store/')) {
+    if (path === '/my-orders') {
+      view = 'my_orders';
+    } else if (path.startsWith('/store/')) {
       const parts = path.split('/');
       params.id = parts[2];
       view = parts[3] === 'shop' ? 'store_shop' : 'store_info';

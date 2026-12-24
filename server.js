@@ -663,7 +663,7 @@ app.post('/api/gas', async (req, res) => {
     }
 
     // 3. ALL OTHER READS (direct) vs WRITES (serialized via FIFO queue)
-    const isReadOnly = action === 'CHECK_PENDING_ORDERS' || action === 'LOOKUP_ORDER' || action === 'ADMIN_GET_QUOTA' || action === 'ADMIN_TEST_EMAIL' || action === 'ADMIN_GET_VENDOR_FOLDER' || action === 'VERIFY_ADMIN_TOKEN';
+    const isReadOnly = action === 'CHECK_PENDING_ORDERS' || action === 'LOOKUP_ORDER' || action === 'LOOKUP_MY_ORDERS' || action === 'ADMIN_GET_QUOTA' || action === 'ADMIN_TEST_EMAIL' || action === 'ADMIN_GET_VENDOR_FOLDER' || action === 'VERIFY_ADMIN_TOKEN';
     const data = isReadOnly
       ? await callGasJson(payload)
       : await gasWriteQueue.enqueue(() => callGasJson(payload));
@@ -684,6 +684,7 @@ app.post('/api/gas', async (req, res) => {
       } else if (
         action === 'SUBMIT_ORDER' ||
         action === 'UPDATE_ORDER_PROOF' ||
+        action === 'CUSTOMER_EDIT_ORDER' ||
         action === 'CUSTOMER_CANCEL_ORDER' ||
         action === 'ADMIN_DELETE_ORDER' ||
         action === 'ADMIN_EDIT_ORDER' ||

@@ -156,25 +156,39 @@
         }
       } catch {}
 
-      // Step 1: Landing + Self-Service Order Lookup
-      updateHud(1, totalSteps, 'Landing Page + Track / Resume Order', 'Testing new customer self-service order status lookup via GAS LOOKUP_ORDER.');
+      // Step 1: Landing + My Orders (Multiple Orders + Customer Edit + POC WhatsApp Cancel Notice)
+      updateHud(1, totalSteps, 'My Orders: Multi-Order Lookup & Self-Service Edit', 'Looking up Lim Wei Jie (2 orders across stores) via email + phone, editing an order, and showing POC WhatsApp cancel shortcut.');
       if (window.Router) await window.Router.navigate('landing');
       await waitNotLoading();
-      const trackBtn = await waitFor('#trackOrderBtn');
-      highlightEl(trackBtn);
-      await sleep(800);
-      trackBtn.click();
+      const myOrdersBtn = await waitFor('#trackOrderBtn');
+      highlightEl(myOrdersBtn);
+      await sleep(700);
+      myOrdersBtn.click();
+      await waitNotLoading();
 
-      const lookupId = await waitFor('#lookupOrderId');
-      await typeValue(lookupId, 'CNY002_CNY 2026 Goodies');
-      await typeValue(document.getElementById('lookupContactOrEmail'), 'weijie.lim@example.com');
-      const lookupBtn = document.getElementById('lookupSubmitBtn');
-      highlightEl(lookupBtn);
-      lookupBtn.click();
-      await waitFor('#orderLookupResult .rounded-xl');
-      await sleep(1400);
-      document.getElementById('ol-close')?.click();
-      await sleep(400);
+      const moEmail = await waitFor('#myOrdersEmail');
+      await typeValue(moEmail, 'weijie.lim@example.com');
+      await typeValue(document.getElementById('myOrdersPhone'), '82345678');
+      const moSearchBtn = document.getElementById('myOrdersSearchBtn');
+      highlightEl(moSearchBtn);
+      moSearchBtn.click();
+      const editBtn = await waitFor('#myOrdersResults .cust-edit-order-btn');
+      await sleep(1200);
+      highlightEl(editBtn);
+      editBtn.click();
+      await waitFor('#custEditOrderModal');
+      await sleep(700);
+      const incBtn = document.querySelector('#custEditOrderModal .ce-inc');
+      if (incBtn) { highlightEl(incBtn); incBtn.click(); await sleep(450); }
+      const saveEditBtn = document.getElementById('ce-save');
+      if (saveEditBtn) {
+        highlightEl(saveEditBtn);
+        saveEditBtn.click();
+        await waitNotLoading();
+        await sleep(1100);
+      }
+      if (window.Router) await window.Router.navigate('landing');
+      await waitNotLoading();
 
       // Step 2: Open Storefront
       updateHud(2, totalSteps, 'Opening Storefront (Pre-compiled Tailwind)', 'Cached <5ms INIT read + sanitized rich text + lazy-loaded media.');

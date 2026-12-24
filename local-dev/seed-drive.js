@@ -229,6 +229,22 @@ export function seedLocalDrive({ force = false } = {}) {
           items: [
             { name: 'White Lotus Single Yolk (Box of 4)', price: 42.00, qty: 2 }
           ]
+        },
+        {
+          orderId: 'MAF002_Mid-Autumn Festival 2026',
+          date: new Date('2026-12-23T11:10:00+08:00'),
+          customer: 'Lim Wei Jie',
+          contact: "'82345678",
+          email: 'weijie.lim@example.com',
+          hasReceipt: false,
+          status: 'Awaiting Payment',
+          custType: 'Public',
+          custRelationName: '',
+          paid: false,
+          remarks: '',
+          items: [
+            { name: 'Assorted Tea Pairing Tin', price: 16.00, qty: 1 }
+          ]
         }
       ]
     },

@@ -226,6 +226,12 @@ function doPost(e) {
       case 'LOOKUP_ORDER':
         data = lookupCustomerOrder(req.orderId, req.contactOrEmail, req.eventId);
         break;
+      case 'LOOKUP_MY_ORDERS':
+        data = lookupCustomerOrdersByContact(req.email, req.contact);
+        break;
+      case 'CUSTOMER_EDIT_ORDER':
+        data = customerEditOrder(req.eventId, req.orderId, req.email, req.contact, req.orderToken, req.updatedData);
+        break;
       case 'INIT':
         data = getMasterConfig(Boolean(req.forceRefresh));
         break;
@@ -1487,43 +1493,274 @@ function updateOrderStatus(eventId, orderId, newStatus) {
   return { success: true };
 }
 
-function customerCancelOrder(eventId, orderId, orderToken, email, contact) {
-  return _withScriptLock(function () {
+function _normalizeSgPhone(raw) {
+  var digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length === 10 && digits.indexOf("65") === 0) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+function _isStoreCurrentlyOpen(store) {
+  if (!store || !store.isOpen) return false;
+  if (store.closingDate) {
+    var tz = Session.getScriptTimeZone() || "Asia/Singapore";
+    var todayStr = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+    var closeStr = String(store.closingDate).substring(0, 10);
+    if (todayStr > closeStr) return false;
+  }
+  return true;
+}
+
+// Lookup ALL orders belonging to a customer across all stores using BOTH Email & Phone Number
+function lookupCustomerOrdersByContact(email, contact) {
+  var cleanEmail = _sanitizeEmail(email);
+  var cleanPhone = _normalizeSgPhone(contact);
+  if (!cleanEmail) throw new Error("Please enter a valid email address.");
+  if (!cleanPhone || cleanPhone.length < 8) throw new Error("Please enter your 8-digit WhatsApp phone number.");
+
+  var config = getMasterConfig(false);
+  var matched = [];
+  var catalogCache = {};
+
+  (config.stores || []).forEach(function (store) {
+    try {
+      var orders = getOrders(store.id);
+      var storeIsOpen = _isStoreCurrentlyOpen(store);
+      orders.forEach(function (o) {
+        var rowEmail = _sanitizeEmail(o.email);
+        var rowPhone = _normalizeSgPhone(o.contact);
+        if (!rowEmail || !rowPhone) return;
+        if (rowEmail.toLowerCase() !== cleanEmail.toLowerCase()) return;
+        if (rowPhone !== cleanPhone) return;
+
+        var hasReceipt = Boolean(o.imageUrl && o.imageUrl !== "No Image");
+        var canEdit = storeIsOpen && !o.paymentConfirmed && o.status !== 'Collected';
+        var canUploadProof = !o.paymentConfirmed && o.status !== 'Collected';
+
+        if (canEdit && !catalogCache[store.id]) {
+          try { catalogCache[store.id] = getStoreProducts(store.id, false); } catch (ce) { catalogCache[store.id] = []; }
+        }
+
+        matched.push({
+          eventId: store.id,
+          storeName: store.name,
+          eventType: store.eventType || 'online',
+          storeIsOpen: storeIsOpen,
+          paynowNumber: store.paynowNumber || "",
+          supportWhatsApp: store.supportWhatsApp || "",
+          orderId: o.orderId,
+          orderToken: _computeOrderToken(store.id, o.orderId),
+          date: o.date,
+          customer: o.customer,
+          contact: o.contact,
+          email: o.email,
+          custType: o.custType || "",
+          custRelationName: o.custRelationName || "",
+          items: o.items || [],
+          total: Math.round(Number(o.total || 0) * 100) / 100,
+          status: o.status || "Pending",
+          paymentConfirmed: Boolean(o.paymentConfirmed),
+          hasReceipt: hasReceipt,
+          canEdit: canEdit,
+          canUploadProof: canUploadProof,
+          catalog: canEdit ? (catalogCache[store.id] || []) : []
+        });
+      });
+    } catch (e) {}
+  });
+
+  matched.sort(function (a, b) { return new Date(b.date) - new Date(a.date); });
+  return { orders: matched, count: matched.length };
+}
+
+// Customer Self-Service Order Edit (authoritative server pricing + ownership verification + LockService)
+function customerEditOrder(eventId, orderId, email, contact, orderToken, updatedData) {
+  var config = getMasterConfig(false);
+  var store = config.stores.find(function (s) { return s.id === eventId; });
+  if (!store) throw new Error("Store not found.");
+  if (!_isStoreCurrentlyOpen(store)) {
+    throw new Error("This fundraiser is closed. Please contact our POC via WhatsApp for changes.");
+  }
+
+  var cleanEmail = _sanitizeEmail(email);
+  var cleanPhone = _normalizeSgPhone(contact);
+  if (!cleanEmail || !cleanPhone || cleanPhone.length < 8) {
+    throw new Error("Email and phone number are required to verify order ownership.");
+  }
+
+  var nextCustomer = String((updatedData && updatedData.customer) || "").trim();
+  if (!nextCustomer) throw new Error("Full Name is required.");
+  var nextCustType = String((updatedData && updatedData.custType) || "").trim();
+  var nextRelation = String((updatedData && updatedData.custRelationName) || "").trim();
+
+  var rawItems = (updatedData && Array.isArray(updatedData.items)) ? updatedData.items : [];
+  var requestedItems = rawItems.filter(function (i) { return parseInt(i.qty, 10) > 0; });
+  if (requestedItems.length === 0) {
+    throw new Error("Order must contain at least one item. To cancel an order, please contact our POC via WhatsApp.");
+  }
+
+  var catalog = getStoreProducts(eventId, false);
+  var byId = {};
+  var byName = {};
+  catalog.forEach(function (p) {
+    if (p.id) byId[p.id] = p;
+    if (p.name) byName[p.name.toLowerCase()] = p;
+  });
+
+  var finalItems = [];
+  var serverTotal = 0;
+  var emailPayload = null;
+
+  _withScriptLock(function () {
     var sheetId = getSheetIdForEvent(eventId);
     var ss = SpreadsheetApp.openById(sheetId);
-    var mainSheet = ss.getSheets()[0];
-    var lastRow = mainSheet.getLastRow();
-    if (lastRow < 2) throw new Error("Order ID not found.");
+    var sheet = ss.getSheets()[0];
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) throw new Error("Order not found.");
 
-    var lastCol = Math.max(mainSheet.getLastColumn(), 15);
-    var data = mainSheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
-    var cleanTargetId = String(orderId).trim();
-    var matchingRow = null;
+    var headerRow = _ensureOrderSheetHeaders(sheet);
+    var cols = _getOrderColMap(headerRow);
+    var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 16);
+    var allData = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var cleanTargetId = String(orderId || "").trim();
 
-    for (var i = 0; i < data.length; i++) {
-      if (String(data[i][0] || "").trim() === cleanTargetId) {
-        matchingRow = data[i];
-        break;
+    var existingRowIndices = [];
+    var existingByName = {};
+    var soldCountsOther = {};
+
+    for (var r = 0; r < allData.length; r++) {
+      var rId = String(allData[r][cols.idCol] || "").trim();
+      var rItemName = String(allData[r][cols.itemCol] || "").trim();
+      var rQty = parseInt(allData[r][cols.qtyCol], 10) || 0;
+      if (rId === cleanTargetId) {
+        existingRowIndices.push(r + 2);
+        if (rItemName) {
+          var lk = rItemName.toLowerCase();
+          existingByName[lk] = {
+            name: rItemName,
+            price: parseFloat(allData[r][cols.priceCol]) || 0,
+            qty: (existingByName[lk] ? existingByName[lk].qty : 0) + rQty
+          };
+        }
+      } else if (rItemName) {
+        var ok = rItemName.toLowerCase();
+        soldCountsOther[ok] = (soldCountsOther[ok] || 0) + rQty;
       }
     }
-    if (!matchingRow) throw new Error("Order ID not found.");
 
-    var isPaid = matchingRow[13] === true || String(matchingRow[13]).toLowerCase() === 'true';
-    var status = String(matchingRow[10] || "");
+    if (existingRowIndices.length === 0) throw new Error("Order not found.");
+
+    var firstRow = allData[existingRowIndices[0] - 2];
+    var rowEmail = _sanitizeEmail(firstRow[cols.emailCol]);
+    var rowPhone = _normalizeSgPhone(firstRow[cols.contactCol]);
+    var isPaid = firstRow[cols.payCol] === true || String(firstRow[cols.payCol]).toLowerCase() === 'true';
+    var status = String(firstRow[cols.statusCol] || "");
+
+    // Strict ownership verification: BOTH email & phone must match
+    var emailMatches = rowEmail && rowEmail.toLowerCase() === cleanEmail.toLowerCase();
+    var phoneMatches = rowPhone && rowPhone === cleanPhone;
+    if (!emailMatches || !phoneMatches) {
+      throw new Error("Unable to verify order ownership.");
+    }
+
     if (isPaid || status === 'Collected') {
-      throw new Error("Confirmed or collected orders cannot be cancelled online. Please contact an admin.");
+      throw new Error("Confirmed or collected orders cannot be edited online. Please contact our POC via WhatsApp.");
     }
 
-    var isRetailBlank = !matchingRow[8] && !String(matchingRow[7] || "").replace(/^'/, '');
-    var verified = isRetailBlank || _verifyOrderOwnership(
-      eventId, cleanTargetId, orderToken, matchingRow[8], matchingRow[7], email, contact
-    );
-    if (!verified) {
-      throw new Error("Unable to verify order ownership for cancellation.");
+    // Validate items against authoritative catalog prices, availability, and stock limits
+    for (var c = 0; c < requestedItems.length; c++) {
+      var reqItem = requestedItems[c];
+      var qty = parseInt(reqItem.qty, 10);
+      var keyName = String(reqItem.name || "").trim().toLowerCase();
+      var catMatch = (reqItem.id && byId[reqItem.id]) || (keyName && byName[keyName]);
+      var prevMatch = keyName ? existingByName[keyName] : null;
+
+      if (!catMatch && !prevMatch) {
+        throw new Error("Item not found in store catalog: " + (reqItem.name || reqItem.id));
+      }
+
+      var itemName = catMatch ? catMatch.name : prevMatch.name;
+      var itemPrice = catMatch ? catMatch.price : prevMatch.price;
+
+      if (catMatch && catMatch.isAvailable === false) {
+        var prevQty = prevMatch ? prevMatch.qty : 0;
+        if (qty > prevQty) {
+          throw new Error("Sorry, \"" + itemName + "\" is sold out and quantity cannot be increased.");
+        }
+      }
+
+      if (catMatch && catMatch.stockLimit && catMatch.stockLimit > 0) {
+        var othersSold = soldCountsOther[itemName.toLowerCase()] || 0;
+        if (othersSold + qty > catMatch.stockLimit) {
+          var remaining = Math.max(0, catMatch.stockLimit - othersSold);
+          throw new Error("Only " + remaining + " available for \"" + itemName + "\".");
+        }
+      }
+
+      var lineTotal = Math.round(itemPrice * qty * 100) / 100;
+      finalItems.push({ name: itemName, price: itemPrice, qty: qty, total: lineTotal });
+      serverTotal += lineTotal;
     }
 
-    return _deleteOrderUnlocked(ss, mainSheet, cleanTargetId);
+    serverTotal = Math.round(serverTotal * 100) / 100;
+
+    var date = firstRow[cols.dateCol];
+    var storedContact = firstRow[cols.contactCol];
+    var storedEmail = firstRow[cols.emailCol];
+    var imageUrl = firstRow[cols.imgCol];
+    var remarks = firstRow[cols.remarksCol] !== undefined && firstRow[cols.remarksCol] !== null ? String(firstRow[cols.remarksCol]) : "";
+    var docsJson = firstRow[cols.docsCol] !== undefined && firstRow[cols.docsCol] !== null ? String(firstRow[cols.docsCol]) : "";
+
+    var i = 0;
+    for (; i < finalItems.length; i++) {
+      var item = finalItems[i];
+      var rowValues = [
+        cleanTargetId, date, item.name, item.price, item.qty, item.total,
+        nextCustomer, "'" + String(storedContact || cleanPhone).replace(/^'/, ''), storedEmail,
+        imageUrl, status, nextCustType, nextRelation,
+        isPaid, remarks, docsJson
+      ];
+      if (i < existingRowIndices.length) {
+        sheet.getRange(existingRowIndices[i], 1, 1, 16).setValues([rowValues]);
+      } else {
+        var insertAt = existingRowIndices[existingRowIndices.length - 1] + (i - existingRowIndices.length) + 1;
+        sheet.insertRowAfter(insertAt - 1);
+        sheet.getRange(insertAt, 1, 1, 16).setValues([rowValues]);
+      }
+    }
+
+    for (var j = existingRowIndices.length - 1; j >= i; j--) {
+      sheet.deleteRow(existingRowIndices[j]);
+    }
+    SpreadsheetApp.flush();
+
+    if (rowEmail) {
+      emailPayload = { email: rowEmail, customer: nextCustomer, items: finalItems, total: serverTotal };
+    }
   });
+
+  var emailStatus = "Not Sent";
+  if (emailPayload) {
+    emailStatus = _sendOrderEmail(
+      emailPayload.email, orderId, emailPayload.customer, emailPayload.items, emailPayload.total, store, 'UPDATE'
+    );
+  }
+
+  return {
+    success: true,
+    orderId: orderId,
+    customer: nextCustomer,
+    custType: nextCustType,
+    custRelationName: nextRelation,
+    items: finalItems,
+    total: serverTotal,
+    emailStatus: emailStatus
+  };
+}
+
+function customerCancelOrder() {
+  throw new Error("Customers cannot cancel or delete orders online. Please contact our POC via WhatsApp.");
 }
 
 function _deleteOrderUnlocked(ss, mainSheet, cleanTargetId) {

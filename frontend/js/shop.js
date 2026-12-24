@@ -28,110 +28,379 @@ export function getCheckoutOrderId(storeName) {
   return `${currentOrderRef}_${storeName}`;
 }
 
+function buildPocWhatsAppUrl(supportPhone, orderId, customerName, storeName) {
+  const digits = String(supportPhone || '83282989').replace(/\D/g, '');
+  const sgDigits = digits.length === 8 ? `65${digits}` : digits;
+  const text = `Hi, I would like to request cancellation for my order.\nOrder ID: ${orderId}\nStore: ${storeName || ''}\nName: ${customerName || ''}`;
+  return `https://wa.me/${sgDigits}?text=${encodeURIComponent(text)}`;
+}
+
 export function openOrderLookupModal() {
-  const existing = document.getElementById('orderLookupModal');
-  if (existing) existing.remove();
+  window.Router.navigate('my_orders');
+}
+
+function openCustomerEditOrderModal(order, creds, onSaved) {
+  document.getElementById('custEditOrderModal')?.remove();
+
+  const itemsMap = new Map();
+  (order.catalog || []).forEach((p) => {
+    itemsMap.set(p.name.toLowerCase(), {
+      id: p.id,
+      name: p.name,
+      price: Number(p.price),
+      isAvailable: p.isAvailable !== false,
+      prevQty: 0,
+      qty: 0
+    });
+  });
+  (order.items || []).forEach((i) => {
+    const key = String(i.name || '').toLowerCase();
+    const existing = itemsMap.get(key);
+    if (existing) {
+      existing.prevQty = Number(i.qty || 0);
+      existing.qty = Number(i.qty || 0);
+    } else {
+      itemsMap.set(key, {
+        id: '',
+        name: i.name,
+        price: Number(i.price || 0),
+        isAvailable: false,
+        prevQty: Number(i.qty || 0),
+        qty: Number(i.qty || 0)
+      });
+    }
+  });
+  const editableItems = Array.from(itemsMap.values());
 
   const div = document.createElement('div');
-  div.id = 'orderLookupModal';
+  div.id = 'custEditOrderModal';
   div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4';
+
+  const closeModal = () => {
+    document.removeEventListener('keydown', onKey);
+    div.remove();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') closeModal(); };
+  document.addEventListener('keydown', onKey);
+  div.addEventListener('click', (e) => { if (e.target === div) closeModal(); });
+
+  const calcTotal = () => editableItems.reduce((sum, it) => sum + it.price * it.qty, 0);
+
+  const needsRelation = (t) => t === 'Friend of Volunteer' || t === 'Caregiver';
+
   div.innerHTML = `
-    <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-2xl shadow-2xl max-w-md w-full border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-search text-blue-600"></i> Track / Resume Order</h3>
-        <button type="button" id="ol-close" class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 text-lg leading-none">&times;</button>
+    <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-4 sm:p-5 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-200 dark:border-gray-800 max-h-[88vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-gray-200 dark:border-gray-800">
+        <div class="min-w-0">
+          <h3 class="text-base font-bold">Edit Order</h3>
+          <p class="text-xs text-gray-500 dark:text-gray-400 truncate">${escapeHTML(order.storeName)} &middot; <span class="font-mono">${escapeHTML(order.orderId)}</span></p>
+        </div>
+        <button type="button" id="ce-close" class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 text-xl leading-none px-1">&times;</button>
       </div>
-      <p class="text-xs text-gray-600 dark:text-gray-400 mb-4">Check your payment/collection status or resume uploading your PayNow receipt from any device.</p>
-      <form id="orderLookupForm" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Order ID</label>
-          <input type="text" id="lookupOrderId" required placeholder="e.g. CNY002_CNY 2026 Goodies" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
+
+      <form id="custEditOrderForm" class="space-y-3 mt-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Full Name *</label>
+            <input type="text" id="ce-customer" required value="${escapeHTML(order.customer)}" class="w-full p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">I am a...</label>
+            <select id="ce-custType" class="w-full p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black">
+              <option value="">Select...</option>
+              <option value="Volunteer" ${order.custType === 'Volunteer' ? 'selected' : ''}>Volunteer</option>
+              <option value="Friend of Volunteer" ${order.custType === 'Friend of Volunteer' ? 'selected' : ''}>Friend of Volunteer</option>
+              <option value="Caregiver" ${order.custType === 'Caregiver' ? 'selected' : ''}>Caregiver</option>
+              <option value="Public" ${order.custType === 'Public' ? 'selected' : ''}>Public</option>
+            </select>
+          </div>
         </div>
-        <div>
-          <label class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Email or Phone Number</label>
-          <input type="text" id="lookupContactOrEmail" required placeholder="Email or 8-digit WhatsApp (or last 4 digits)" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <div id="ce-relWrap" class="${needsRelation(order.custType) ? '' : 'hidden'}">
+          <label id="ce-relLabel" class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">${order.custType === 'Caregiver' ? "Trainee's Name" : "Volunteer's Name"}</label>
+          <input type="text" id="ce-relation" value="${escapeHTML(order.custRelationName || '')}" class="w-full p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black">
         </div>
-        <button type="submit" id="lookupSubmitBtn" class="w-full bg-gray-900 hover:bg-black text-white dark:bg-white dark:text-black dark:hover:bg-gray-200 py-2.5 rounded-lg font-bold text-sm transition-colors">Check Order Status</button>
+
+        <div class="pt-1">
+          <p class="text-xs font-bold uppercase text-gray-600 dark:text-gray-400 mb-1.5">Items</p>
+          <div id="ce-itemsList" class="divide-y divide-gray-200 dark:divide-gray-800 max-h-56 overflow-y-auto border-y border-gray-200 dark:border-gray-800">
+            ${editableItems.map((it, idx) => `
+              <div class="py-2 flex items-center justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <p class="text-sm font-semibold truncate">${escapeHTML(it.name)} ${!it.isAvailable ? '<span class="text-[10px] font-bold text-red-500">(Sold Out)</span>' : ''}</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">$${it.price.toFixed(2)}</p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" data-idx="${idx}" class="ce-dec w-7 h-7 rounded-md bg-gray-200 dark:bg-gray-800 font-bold text-sm">-</button>
+                  <span id="ce-qty-${idx}" class="w-7 text-center text-sm font-bold">${it.qty}</span>
+                  <button type="button" data-idx="${idx}" class="ce-inc w-7 h-7 rounded-md bg-gray-200 dark:bg-gray-800 font-bold text-sm ${!it.isAvailable ? 'opacity-40 cursor-not-allowed' : ''}">+</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-2">
+          <span class="text-sm font-bold">Updated Total: <span id="ce-total" class="text-blue-600 dark:text-blue-400">$${calcTotal().toFixed(2)}</span></span>
+          <div class="flex items-center gap-2">
+            <button type="button" id="ce-cancel" class="px-3.5 py-2 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-800 dark:text-gray-300">Cancel</button>
+            <button type="submit" id="ce-save" class="px-4 py-2 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black">Save Changes</button>
+          </div>
+        </div>
       </form>
-      <div id="orderLookupResult" class="mt-4"></div>
     </div>
   `;
-  document.body.appendChild(div);
-  div.querySelector('#ol-close').onclick = () => div.remove();
 
-  div.querySelector('#orderLookupForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const orderId = div.querySelector('#lookupOrderId').value.trim();
-    const contactOrEmail = div.querySelector('#lookupContactOrEmail').value.trim();
-    const resultBox = div.querySelector('#orderLookupResult');
-    const btn = div.querySelector('#lookupSubmitBtn');
-    btn.disabled = true;
-    btn.textContent = 'Searching...';
-    resultBox.innerHTML = '';
+  document.body.appendChild(div);
+  div.querySelector('#ce-close').onclick = closeModal;
+  div.querySelector('#ce-cancel').onclick = closeModal;
+
+  const typeSel = div.querySelector('#ce-custType');
+  const relWrap = div.querySelector('#ce-relWrap');
+  const relLabel = div.querySelector('#ce-relLabel');
+  const relInp = div.querySelector('#ce-relation');
+  typeSel.onchange = () => {
+    if (typeSel.value === 'Friend of Volunteer') {
+      relWrap.classList.remove('hidden');
+      relLabel.textContent = "Volunteer's Name";
+    } else if (typeSel.value === 'Caregiver') {
+      relWrap.classList.remove('hidden');
+      relLabel.textContent = "Trainee's Name";
+    } else {
+      relWrap.classList.add('hidden');
+      relInp.value = '';
+    }
+  };
+
+  const refreshTotal = () => {
+    div.querySelector('#ce-total').textContent = `$${calcTotal().toFixed(2)}`;
+  };
+
+  div.querySelectorAll('.ce-dec').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.idx);
+      editableItems[idx].qty = Math.max(0, editableItems[idx].qty - 1);
+      div.querySelector(`#ce-qty-${idx}`).textContent = String(editableItems[idx].qty);
+      refreshTotal();
+    };
+  });
+
+  div.querySelectorAll('.ce-inc').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.idx);
+      const item = editableItems[idx];
+      if (!item.isAvailable && item.qty >= item.prevQty) {
+        showToast(`"${item.name}" is sold out`, 'warning');
+        return;
+      }
+      item.qty += 1;
+      div.querySelector(`#ce-qty-${idx}`).textContent = String(item.qty);
+      refreshTotal();
+    };
+  });
+
+  div.querySelector('#custEditOrderForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const selectedItems = editableItems.filter((i) => i.qty > 0).map((i) => ({ id: i.id, name: i.name, qty: i.qty }));
+    if (selectedItems.length === 0) {
+      customAlert('Your order must have at least one item. To cancel an order, please contact our POC via WhatsApp.');
+      return;
+    }
+
+    const updatedData = {
+      customer: div.querySelector('#ce-customer').value.trim(),
+      custType: typeSel.value,
+      custRelationName: relInp.value.trim(),
+      items: selectedItems
+    };
 
     try {
-      const info = await apiCall('LOOKUP_ORDER', { orderId, contactOrEmail, _silent: true }, true);
-      resultBox.innerHTML = `
-        <div class="p-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/70 space-y-2.5 text-sm">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <p class="font-bold text-gray-900 dark:text-white">${escapeHTML(info.storeName)}</p>
-              <p class="text-xs font-mono text-gray-600 dark:text-gray-400 break-all">${escapeHTML(info.orderId)}</p>
-            </div>
-            <span class="font-bold text-blue-600 dark:text-blue-400">$${Number(info.total).toFixed(2)}</span>
+      const res = await apiCall('CUSTOMER_EDIT_ORDER', {
+        eventId: order.eventId,
+        orderId: order.orderId,
+        email: creds.email,
+        contact: creds.contact,
+        orderToken: order.orderToken,
+        updatedData
+      });
+
+      // Keep local pendingOrders in sync if this order is there
+      const pending = getPendingOrders();
+      const pIdx = pending.findIndex((p) => p.orderId === order.orderId);
+      if (pIdx > -1) {
+        pending[pIdx].name = res.customer;
+        pending[pIdx].amount = Number(res.total).toFixed(2);
+        pending[pIdx].cart = res.items;
+        savePendingOrders(pending);
+      }
+
+      closeModal();
+      showToast(res.emailStatus === 'Sent' ? 'Order updated & confirmation emailed' : 'Order updated', 'success');
+      if (typeof onSaved === 'function') await onSaved();
+    } catch {}
+  };
+}
+
+export async function renderMyOrdersPage(container) {
+  await loadMasterConfig();
+  const titleEl = document.getElementById('appTitleDisplay');
+  if (titleEl) titleEl.innerText = 'My Orders';
+
+  let savedCreds = { email: '', contact: '' };
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem('myOrdersCreds') || '{}');
+    if (parsed.email) savedCreds.email = parsed.email;
+    if (parsed.contact) savedCreds.contact = parsed.contact;
+  } catch {}
+
+  container.innerHTML = `
+    <div class="p-3 sm:p-4 fade-in pb-12 max-w-2xl mx-auto">
+      <div class="mb-4">
+        <h2 class="text-2xl font-display font-semibold tracking-tight">My Orders</h2>
+        <p class="text-xs text-gray-600 dark:text-gray-400 mt-0.5">Enter your email and WhatsApp number to view or edit your orders.</p>
+      </div>
+
+      <form id="myOrdersLookupForm" class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs mb-5 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Email Address</label>
+            <input type="email" id="myOrdersEmail" required value="${escapeHTML(savedCreds.email)}" placeholder="you@example.com" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
-          <div class="flex flex-wrap gap-2 text-xs">
-            <span class="px-2.5 py-1 rounded-full font-bold ${info.paymentConfirmed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}">
-              ${info.paymentConfirmed ? 'Payment Confirmed' : (info.hasReceipt ? 'Receipt Uploaded (Verifying)' : 'Awaiting Payment Proof')}
-            </span>
-            <span class="px-2.5 py-1 rounded-full font-bold ${info.status === 'Collected' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-200'}">
-              ${escapeHTML(info.status || 'Pending')}
-            </span>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">WhatsApp Number</label>
+            <input type="tel" id="myOrdersPhone" required value="${escapeHTML(savedCreds.contact)}" placeholder="8-digit phone number" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
-          <ul class="text-xs list-disc pl-4 space-y-0.5 text-gray-700 dark:text-gray-300">
-            ${(info.items || []).map((i) => `<li>${i.qty}x ${escapeHTML(i.name)} ($${Number(i.total).toFixed(2)})</li>`).join('')}
-          </ul>
-          ${info.canUploadProof ? `
-            <button type="button" id="ol-resume-pay" class="w-full mt-2 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-bold text-xs transition-colors">
-              ${info.hasReceipt ? 'View PayNow QR / Replace Receipt' : 'Proceed to PayNow & Upload Receipt'}
-            </button>
-          ` : ''}
+        </div>
+        <button type="submit" id="myOrdersSearchBtn" class="w-full bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black py-2.5 rounded-lg font-bold text-sm transition-colors">Find My Orders</button>
+      </form>
+
+      <div id="myOrdersResults"></div>
+    </div>
+  `;
+
+  const resultsBox = document.getElementById('myOrdersResults');
+  const form = document.getElementById('myOrdersLookupForm');
+
+  const runLookup = async (email, contact) => {
+    const btn = document.getElementById('myOrdersSearchBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Searching...';
+    }
+    try {
+      const data = await apiCall('LOOKUP_MY_ORDERS', { email, contact, _silent: true }, true);
+      sessionStorage.setItem('myOrdersCreds', JSON.stringify({ email, contact }));
+      const orders = data.orders || [];
+
+      if (orders.length === 0) {
+        resultsBox.innerHTML = `
+          <div class="p-6 text-center rounded-xl border border-gray-300 dark:border-gray-800 bg-white dark:bg-[#111] text-sm text-gray-600 dark:text-gray-400">
+            No orders found matching <strong>${escapeHTML(email)}</strong> and <strong>${escapeHTML(contact)}</strong>.
+          </div>`;
+        return;
+      }
+
+      resultsBox.innerHTML = `
+        <p class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2.5">${orders.length} ${orders.length === 1 ? 'Order' : 'Orders'} Found</p>
+        <div class="space-y-3">
+          ${orders.map((o, idx) => {
+            const pocPhone = (o.supportWhatsApp || '').trim() || '83282989';
+            const waUrl = buildPocWhatsAppUrl(pocPhone, o.orderId, o.customer, o.storeName);
+            const dateStr = o.date ? new Date(o.date).toLocaleDateString() : '';
+            return `
+              <div class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h3 class="font-bold text-base text-gray-900 dark:text-white break-words">${escapeHTML(o.storeName)}</h3>
+                    <p class="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">${escapeHTML(o.orderId)}${dateStr ? ` &middot; ${escapeHTML(dateStr)}` : ''}</p>
+                  </div>
+                  <span class="font-bold text-lg text-blue-600 dark:text-blue-400 shrink-0">$${Number(o.total).toFixed(2)}</span>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                  <span class="px-2.5 py-0.5 rounded-full ${o.paymentConfirmed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}">
+                    ${o.paymentConfirmed ? 'Payment Confirmed' : (o.hasReceipt ? 'Receipt Uploaded' : 'Awaiting Payment')}
+                  </span>
+                  <span class="px-2.5 py-0.5 rounded-full ${o.status === 'Collected' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'}">
+                    ${escapeHTML(o.status || 'Pending')}
+                  </span>
+                </div>
+
+                <ul class="text-xs text-gray-700 dark:text-gray-300 list-disc pl-4 space-y-0.5 bg-gray-50 dark:bg-black/40 p-2.5 rounded-lg border border-gray-200 dark:border-gray-800">
+                  ${(o.items || []).map((i) => `<li>${i.qty}x ${escapeHTML(i.name)} — $${Number(i.total).toFixed(2)}</li>`).join('')}
+                </ul>
+
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  ${o.canEdit ? `<button type="button" data-ord-idx="${idx}" class="cust-edit-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black transition-colors"><i class="fas fa-edit mr-1"></i>Edit Order</button>` : ''}
+                  ${o.canUploadProof ? `<button type="button" data-ord-idx="${idx}" class="cust-pay-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-green-600 hover:bg-green-700 text-white transition-colors"><i class="fas fa-qrcode mr-1"></i>${o.hasReceipt ? 'PayNow / Update Receipt' : 'PayNow / Upload Receipt'}</button>` : ''}
+                  ${!o.canEdit ? `<span class="text-[11px] text-gray-500 dark:text-gray-400 italic">${o.paymentConfirmed || o.status === 'Collected' ? 'Order confirmed/collected — contact POC for changes.' : 'Fundraiser closed.'}</span>` : ''}
+                </div>
+
+                <div class="pt-2.5 border-t border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600 dark:text-gray-400">
+                  <span>Need to cancel this order? Contact POC:</span>
+                  <a href="${waUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-700 text-white font-bold text-xs transition-colors">
+                    <i class="fab fa-whatsapp"></i> WhatsApp ${escapeHTML(pocPhone)}
+                  </a>
+                </div>
+              </div>
+            `;
+          }).join('')}
         </div>
       `;
 
-      const resumeBtn = resultBox.querySelector('#ol-resume-pay');
-      if (resumeBtn) {
-        resumeBtn.onclick = () => {
-          const pending = getPendingOrders().filter((p) => p.orderId !== info.orderId);
+      resultsBox.querySelectorAll('.cust-edit-order-btn').forEach((b) => {
+        b.onclick = () => {
+          const ord = orders[Number(b.dataset.ordIdx)];
+          if (ord) openCustomerEditOrderModal(ord, { email, contact }, () => runLookup(email, contact));
+        };
+      });
+
+      resultsBox.querySelectorAll('.cust-pay-order-btn').forEach((b) => {
+        b.onclick = () => {
+          const ord = orders[Number(b.dataset.ordIdx)];
+          if (!ord) return;
+          const pending = getPendingOrders().filter((p) => p.orderId !== ord.orderId);
           pending.push({
-            storeId: info.eventId,
-            orderId: info.orderId,
-            orderToken: info.orderToken,
-            email: info.email || '',
-            name: info.customer || '',
-            amount: Number(info.total).toFixed(2),
-            cart: info.items || [],
+            storeId: ord.eventId,
+            orderId: ord.orderId,
+            orderToken: ord.orderToken,
+            email: ord.email || email,
+            contact: ord.contact || contact,
+            name: ord.customer || '',
+            amount: Number(ord.total).toFixed(2),
+            cart: ord.items || [],
             date: Date.now()
           });
           savePendingOrders(pending);
-          State.activeStoreId = info.eventId;
+          State.activeStoreId = ord.eventId;
           saveState();
-          div.remove();
           window.Router.navigate('payment', {
-            orderId: info.orderId,
-            email: info.email || '',
-            amount: Number(info.total).toFixed(2),
-            name: info.customer || ''
+            orderId: ord.orderId,
+            email: ord.email || email,
+            amount: Number(ord.total).toFixed(2),
+            name: ord.customer || ''
           });
         };
-      }
+      });
     } catch (err) {
-      resultBox.innerHTML = `<div class="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300">${escapeHTML(err.message)}</div>`;
+      resultsBox.innerHTML = `<div class="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300">${escapeHTML(err.message)}</div>`;
     } finally {
-      btn.disabled = false;
-      btn.textContent = 'Check Order Status';
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Find My Orders';
+      }
     }
   };
+
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const email = document.getElementById('myOrdersEmail').value.trim();
+    const contact = document.getElementById('myOrdersPhone').value.trim();
+    runLookup(email, contact);
+  };
+
+  if (savedCreds.email && savedCreds.contact) {
+    runLookup(savedCreds.email, savedCreds.contact);
+  }
 }
 
 export async function renderLanding(container) {
@@ -170,8 +439,8 @@ export async function renderLanding(container) {
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h2 class="text-2xl font-display font-semibold tracking-tight">Active Fundraisers</h2>
       <button type="button" id="trackOrderBtn" class="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#151515] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200 transition-colors shadow-xs">
-        <i class="fas fa-search text-blue-600 dark:text-blue-400"></i>
-        <span>Track / Resume Order</span>
+        <i class="fas fa-receipt text-blue-600 dark:text-blue-400"></i>
+        <span>My Orders</span>
       </button>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">`;
@@ -655,6 +924,7 @@ export async function renderPaymentPage(container, params) {
 
   const isRetail = store.eventType === 'retail';
   const supportPhone = (store.supportWhatsApp || '').trim() || '83282989';
+  const cancelWaUrl = buildPocWhatsAppUrl(supportPhone, params.orderId, params.name || '', store.name);
 
   container.innerHTML = `
     <div class="p-4 fade-in pb-10 max-w-4xl mx-auto">
@@ -663,7 +933,7 @@ export async function renderPaymentPage(container, params) {
         <div>
           ${!isRetail ? `
           <div class="bg-blue-50 dark:bg-blue-900/30 p-3 mb-4 rounded border border-blue-200 dark:border-blue-800 text-sm text-blue-800 dark:text-blue-300">
-            <i class="fas fa-info-circle mr-1"></i> Please make your payment using the QR code below and upload the screenshot here. You will receive an email confirmation once the screenshot is uploaded. If you lose this page, use <strong>Track / Resume Order</strong> on the home page. Alternatively, you can WhatsApp the payment screenshot to <strong>${escapeHTML(supportPhone)}</strong>.
+            <i class="fas fa-info-circle mr-1"></i> Please make your payment using the QR code below and upload the screenshot here. You will receive an email confirmation once the screenshot is uploaded. You can view or edit your order anytime under <strong>My Orders</strong> on the home page. Alternatively, WhatsApp the payment screenshot to <strong>${escapeHTML(supportPhone)}</strong>.
           </div>` : ''}
           ${summaryHtml}
         </div>
@@ -701,39 +971,22 @@ export async function renderPaymentPage(container, params) {
           </div>
 
           <button type="submit" id="submitPaymentBtn" class="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold shadow-lg transition-transform active:scale-95">${isRetail ? 'Confirm Order' : 'Submit Payment Proof'}</button>
-          <button type="button" id="cancelPendingOrderBtn" class="w-full mt-2 bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-900/50 py-2 rounded-lg font-bold transition-colors">Cancel Order</button>
+
+          <div class="p-3 rounded-xl bg-gray-100 dark:bg-gray-900 border border-gray-300 dark:border-gray-800 text-xs text-gray-700 dark:text-gray-300 flex flex-wrap items-center justify-between gap-2">
+            <span>Need to cancel this order? Please contact our POC via WhatsApp:</span>
+            <a href="${cancelWaUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white font-bold text-xs transition-colors">
+              <i class="fab fa-whatsapp"></i> WhatsApp ${escapeHTML(supportPhone)}
+            </a>
+          </div>
         </form>
       </div>
     </div>
   `;
 
   document.getElementById('downloadQrBtn').onclick = () => window.downloadQRCode(params.orderId, params.amount, store.paynowNumber || '');
-  document.getElementById('cancelPendingOrderBtn').onclick = () => cancelPendingOrder(State.activeStoreId, params.orderId);
   document.getElementById('paymentForm').onsubmit = (e) => handlePaymentSubmit(e, params.orderId, params.name || '', params.email || '');
 
   await renderQR(store.paynowNumber, params.amount, params.orderId);
-}
-
-export async function cancelPendingOrder(eventId, orderId) {
-  if (!await customConfirm('Are you sure you want to cancel this order? This cannot be undone.')) return;
-  const po = getPendingOrders().find((p) => p.orderId === orderId);
-
-  showLoading(true, 'Canceling order...');
-  try {
-    await apiCall('CUSTOMER_CANCEL_ORDER', {
-      eventId,
-      orderId,
-      orderToken: po?.orderToken || '',
-      email: po?.email || '',
-      contact: po?.contact || ''
-    }, false);
-
-    savePendingOrders(getPendingOrders().filter((p) => p.orderId !== orderId));
-    if (State.activeStoreId === eventId) window.Router.navigate('store_shop', { id: eventId });
-    else window.Router.navigate('landing');
-  } finally {
-    showLoading(false);
-  }
 }
 
 export async function handlePaymentSubmit(e, orderId, name, emailParam) {
