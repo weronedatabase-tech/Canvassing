@@ -227,7 +227,7 @@ function doPost(e) {
         data = lookupCustomerOrder(req.orderId, req.contactOrEmail, req.eventId);
         break;
       case 'LOOKUP_MY_ORDERS':
-        data = lookupCustomerOrdersByContact(req.email, req.contact);
+        data = lookupCustomerOrdersByContact(req.email, req.contact, req.eventId);
         break;
       case 'CUSTOMER_EDIT_ORDER':
         data = customerEditOrder(req.eventId, req.orderId, req.email, req.contact, req.orderToken, req.updatedData);
@@ -1512,18 +1512,25 @@ function _isStoreCurrentlyOpen(store) {
   return true;
 }
 
-// Lookup ALL orders belonging to a customer across all stores using BOTH Email & Phone Number
-function lookupCustomerOrdersByContact(email, contact) {
+// Lookup orders belonging to a customer using BOTH Email & Phone Number (scoped to eventId when provided)
+function lookupCustomerOrdersByContact(email, contact, eventId) {
   var cleanEmail = _sanitizeEmail(email);
   var cleanPhone = _normalizeSgPhone(contact);
+  var cleanEventId = eventId ? String(eventId).trim() : "";
   if (!cleanEmail) throw new Error("Please enter a valid email address.");
   if (!cleanPhone || cleanPhone.length < 8) throw new Error("Please enter your 8-digit WhatsApp phone number.");
 
   var config = getMasterConfig(false);
+  var storesToScan = config.stores || [];
+  if (cleanEventId) {
+    storesToScan = storesToScan.filter(function (s) { return s.id === cleanEventId; });
+    if (storesToScan.length === 0) throw new Error("Fundraiser event not found.");
+  }
+
   var matched = [];
   var catalogCache = {};
 
-  (config.stores || []).forEach(function (store) {
+  storesToScan.forEach(function (store) {
     try {
       var orders = getOrders(store.id);
       var storeIsOpen = _isStoreCurrentlyOpen(store);
@@ -2302,8 +2309,9 @@ function checkPendingOrders(ordersToCheck) {
 
   var byEvent = {};
   ordersToCheck.forEach(function (p) {
+    if (!p || !p.eventId || !p.orderId) return;
     if (!byEvent[p.eventId]) byEvent[p.eventId] = [];
-    byEvent[p.eventId].push(p.orderId);
+    byEvent[p.eventId].push(String(p.orderId).trim());
   });
 
   for (var eventId in byEvent) {
@@ -2313,14 +2321,32 @@ function checkPendingOrders(ordersToCheck) {
       var ss = SpreadsheetApp.openById(sheetId);
       var sheet = ss.getSheets()[0];
       var lastRow = sheet.getLastRow();
-      if (lastRow < 2) continue;
+      if (lastRow < 2) {
+        byEvent[eventId].forEach(function (orderId) { results[orderId] = true; });
+        continue;
+      }
 
-      var data = sheet.getRange(2, 1, lastRow - 1, 14).getValues();
+      var headerRow = _ensureOrderSheetHeaders(sheet);
+      var cols = _getOrderColMap(headerRow);
+      var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 15);
+      var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+
       byEvent[eventId].forEach(function (orderId) {
-        var row = data.find(function (r) { return String(r[0]).trim() === String(orderId).trim(); });
-        if (row) {
-          var isPaid = row[13] === true || String(row[13]).toLowerCase() === 'true';
-          if (isPaid) results[orderId] = true;
+        var matchingRows = data.filter(function (r) {
+          return String(r[cols.idCol] || "").trim() === orderId;
+        });
+        if (matchingRows.length === 0) {
+          // Order was deleted/cancelled by admin -> no longer pending payment
+          results[orderId] = true;
+          return;
+        }
+        var row = matchingRows[0];
+        var isPaid = row[cols.payCol] === true || String(row[cols.payCol]).toLowerCase() === 'true' || String(row[cols.payCol]).toLowerCase() === 'yes';
+        var status = String(row[cols.statusCol] || "").trim();
+        var imgUrl = String(row[cols.imgCol] || "").trim();
+        var hasReceipt = Boolean(imgUrl && imgUrl !== "No Image");
+        if (isPaid || status === 'Collected' || hasReceipt) {
+          results[orderId] = true;
         }
       });
     } catch (e) {}

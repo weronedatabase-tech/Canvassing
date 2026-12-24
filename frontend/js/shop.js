@@ -35,8 +35,79 @@ function buildPocWhatsAppUrl(supportPhone, orderId, customerName, storeName) {
   return `https://wa.me/${sgDigits}?text=${encodeURIComponent(text)}`;
 }
 
-export function openOrderLookupModal() {
-  window.Router.navigate('my_orders');
+export function openOrderLookupModal(storeId) {
+  const targetStoreId = storeId || State.activeStoreId;
+  if (!targetStoreId) {
+    window.Router.navigate('landing');
+    return;
+  }
+  window.Router.navigate('my_orders', { id: targetStoreId });
+}
+
+function getStorePendingOrders(storeId) {
+  return getPendingOrders()
+    .filter((p) => p.storeId === storeId)
+    .sort((a, b) => (b.date || 0) - (a.date || 0));
+}
+
+function renderStorePendingBannerHtml(storePendingOrders) {
+  if (!storePendingOrders || storePendingOrders.length === 0) return '';
+  const count = storePendingOrders.length;
+  const totalDue = storePendingOrders.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+  const heading = count === 1 ? 'Pending Payment' : 'Pending Payments';
+
+  return `
+    <div class="mb-5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 shadow-sm overflow-hidden" data-pending-banner>
+      <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 dark:border-amber-800/60">
+        <div class="flex items-center gap-2 min-w-0">
+          <i class="fas fa-clock text-amber-600 dark:text-amber-400 shrink-0"></i>
+          <h3 class="font-bold text-sm text-amber-900 dark:text-amber-200">${heading}</h3>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-200/80 text-amber-900 dark:bg-amber-900/70 dark:text-amber-200">${count} ${count === 1 ? 'Order' : 'Orders'}</span>
+        </div>
+        ${count > 1 ? `<span class="text-xs font-bold text-amber-900 dark:text-amber-300">Total: $${totalDue.toFixed(2)}</span>` : ''}
+      </div>
+      <div class="divide-y divide-amber-200/70 dark:divide-amber-800/50 ${count > 3 ? 'max-h-60 overflow-y-auto' : ''}">
+        ${storePendingOrders.map((p, idx) => {
+          const itemSummary = Array.isArray(p.cart) && p.cart.length > 0
+            ? p.cart.map((i) => `${i.qty}x ${i.name}`).join(', ')
+            : 'Pending payment screenshot upload';
+          const amt = parseFloat(p.amount);
+          const amtText = Number.isFinite(amt) ? `$${amt.toFixed(2)}` : '';
+          return `
+            <button type="button" data-store-pending-idx="${idx}" class="store-pending-card w-full text-left px-4 py-3 hover:bg-amber-100/80 dark:hover:bg-amber-900/40 transition-colors flex items-center justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-xs font-mono font-bold text-amber-950 dark:text-amber-200 break-all">${escapeHTML(p.orderId)}</span>
+                  ${amtText ? `<span class="text-xs font-bold text-amber-800 dark:text-amber-300">${amtText}</span>` : ''}
+                </div>
+                <p class="text-xs text-amber-800/90 dark:text-amber-400 truncate mt-0.5">${escapeHTML(itemSummary)}</p>
+              </div>
+              <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0">
+                <span>PayNow</span>
+                <i class="fas fa-chevron-right text-[10px]"></i>
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function bindStorePendingBanner(container, storePendingOrders) {
+  container.querySelectorAll('.store-pending-card').forEach((card) => {
+    card.onclick = () => {
+      const p = storePendingOrders[Number(card.dataset.storePendingIdx)];
+      if (p) {
+        window.Router.navigate('payment', {
+          orderId: p.orderId,
+          email: p.email || '',
+          amount: p.amount,
+          name: p.name || ''
+        });
+      }
+    };
+  });
 }
 
 function openCustomerEditOrderModal(order, creds, onSaved) {
@@ -240,10 +311,17 @@ function openCustomerEditOrderModal(order, creds, onSaved) {
   };
 }
 
-export async function renderMyOrdersPage(container) {
-  await loadMasterConfig();
+export async function renderMyOrdersPage(container, storeId) {
+  const config = await loadMasterConfig();
+  const resolvedStoreId = storeId || State.activeStoreId;
+  const store = (config.stores || []).find((s) => s.id === resolvedStoreId);
+  if (!store) return window.Router.navigate('landing');
+
+  State.activeStoreId = store.id;
+  saveState();
+
   const titleEl = document.getElementById('appTitleDisplay');
-  if (titleEl) titleEl.innerText = 'My Orders';
+  if (titleEl) titleEl.innerText = store.name;
 
   let savedCreds = { email: '', contact: '' };
   try {
@@ -255,8 +333,9 @@ export async function renderMyOrdersPage(container) {
   container.innerHTML = `
     <div class="p-3 sm:p-4 fade-in pb-12 max-w-2xl mx-auto">
       <div class="mb-4">
+        <p class="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">${escapeHTML(store.name)}</p>
         <h2 class="text-2xl font-display font-semibold tracking-tight">My Orders</h2>
-        <p class="text-xs text-gray-600 dark:text-gray-400 mt-0.5">Enter your email and WhatsApp number to view or edit your orders.</p>
+        <p class="text-xs text-gray-600 dark:text-gray-400 mt-0.5">Enter your email and WhatsApp number to view or edit your orders for <strong>${escapeHTML(store.name)}</strong>.</p>
       </div>
 
       <form id="myOrdersLookupForm" class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs mb-5 space-y-3">
@@ -281,7 +360,6 @@ export async function renderMyOrdersPage(container) {
   const form = document.getElementById('myOrdersLookupForm');
 
   let activeFilter = 'all';
-  let activeStoreFilter = 'all';
   let activeSearch = '';
 
   const getOrderStage = (o) => {
@@ -293,22 +371,18 @@ export async function renderMyOrdersPage(container) {
 
   const renderOrderCards = (orders, email, contact) => {
     const counts = { all: orders.length, awaiting: 0, receipt: 0, confirmed: 0, collected: 0 };
-    const storeNames = [];
     orders.forEach((o) => {
       counts[getOrderStage(o)] += 1;
-      if (o.storeName && !storeNames.includes(o.storeName)) storeNames.push(o.storeName);
     });
 
     if (activeFilter !== 'all' && counts[activeFilter] === 0) activeFilter = 'all';
-    if (activeStoreFilter !== 'all' && !storeNames.includes(activeStoreFilter)) activeStoreFilter = 'all';
 
     const q = activeSearch.trim().toLowerCase();
     const filtered = orders.filter((o) => {
       if (activeFilter !== 'all' && getOrderStage(o) !== activeFilter) return false;
-      if (activeStoreFilter !== 'all' && o.storeName !== activeStoreFilter) return false;
       if (q) {
         const itemsText = (o.items || []).map((i) => i.name).join(' ').toLowerCase();
-        const hay = `${o.orderId || ''} ${o.storeName || ''} ${o.customer || ''} ${itemsText}`.toLowerCase();
+        const hay = `${o.orderId || ''} ${o.customer || ''} ${itemsText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -330,17 +404,9 @@ export async function renderMyOrdersPage(container) {
             return `<button type="button" data-filter="${c.key}" class="my-ord-filter-chip px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${isActive ? 'bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-black dark:border-white' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100 dark:bg-[#111] dark:text-gray-300 dark:border-gray-700 dark:hover:bg-gray-800'}">${escapeHTML(c.label)} <span class="opacity-70">(${c.count})</span></button>`;
           }).join('')}
         </div>
-        <div class="flex flex-col sm:flex-row gap-2">
-          <div class="relative flex-1">
-            <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-400"></i>
-            <input type="search" id="myOrdersFilterInput" value="${escapeHTML(activeSearch)}" placeholder="Search Order ID, item, or fundraiser..." class="w-full pl-8 pr-3 py-1.5 border border-gray-300 dark:border-gray-700 rounded-lg text-xs bg-white dark:bg-[#111] focus:outline-none focus:ring-2 focus:ring-blue-500">
-          </div>
-          ${storeNames.length > 1 ? `
-            <select id="myOrdersStoreSelect" aria-label="Filter by fundraiser" class="px-2.5 py-1.5 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-semibold bg-white dark:bg-[#111]">
-              <option value="all" ${activeStoreFilter === 'all' ? 'selected' : ''}>All Fundraisers</option>
-              ${storeNames.map((sn) => `<option value="${escapeHTML(sn)}" ${activeStoreFilter === sn ? 'selected' : ''}>${escapeHTML(sn)}</option>`).join('')}
-            </select>
-          ` : ''}
+        <div class="relative">
+          <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-400"></i>
+          <input type="search" id="myOrdersFilterInput" value="${escapeHTML(activeSearch)}" placeholder="Search Order ID or item..." class="w-full pl-8 pr-3 py-1.5 border border-gray-300 dark:border-gray-700 rounded-lg text-xs bg-white dark:bg-[#111] focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
       </div>
     ` : '';
@@ -442,14 +508,6 @@ export async function renderMyOrdersPage(container) {
       };
     }
 
-    const storeSelect = resultsBox.querySelector('#myOrdersStoreSelect');
-    if (storeSelect) {
-      storeSelect.onchange = (ev) => {
-        activeStoreFilter = ev.target.value;
-        renderOrderCards(orders, email, contact);
-      };
-    }
-
     resultsBox.querySelectorAll('.cust-edit-order-btn').forEach((b) => {
       b.onclick = () => {
         const ord = orders[Number(b.dataset.ordIdx)];
@@ -493,14 +551,14 @@ export async function renderMyOrdersPage(container) {
       btn.textContent = 'Searching...';
     }
     try {
-      const data = await apiCall('LOOKUP_MY_ORDERS', { email, contact, _silent: true }, true);
+      const data = await apiCall('LOOKUP_MY_ORDERS', { email, contact, eventId: store.id, _silent: true }, true);
       sessionStorage.setItem('myOrdersCreds', JSON.stringify({ email, contact }));
-      const orders = data.orders || [];
+      const orders = (data.orders || []).filter((o) => o.eventId === store.id);
 
       if (orders.length === 0) {
         resultsBox.innerHTML = `
           <div class="p-6 text-center rounded-xl border border-gray-300 dark:border-gray-800 bg-white dark:bg-[#111] text-sm text-gray-600 dark:text-gray-400">
-            No orders found matching <strong>${escapeHTML(email)}</strong> and <strong>${escapeHTML(contact)}</strong>.
+            No orders found for <strong>${escapeHTML(store.name)}</strong> matching <strong>${escapeHTML(email)}</strong> and <strong>${escapeHTML(contact)}</strong>.
           </div>`;
         return;
       }
@@ -534,39 +592,10 @@ export async function renderLanding(container) {
   if (titleEl) titleEl.innerText = 'Fundraising Hub';
 
   const openStores = (config.stores || []).filter((s) => isStoreOpen(s));
-  const pendingOrders = getPendingOrders();
-
-  let pendingOrdersHtml = '';
-  if (pendingOrders.length > 0) {
-    pendingOrdersHtml = `
-      <div class="mb-6 space-y-3" id="pendingOrdersList">
-        ${pendingOrders.map((p, idx) => {
-          const store = config.stores.find((s) => s.id === p.storeId);
-          const storeName = store ? store.name : 'Unknown Store';
-          return `
-            <div data-pending-idx="${idx}" class="pending-order-card bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700/60 p-4 rounded-xl shadow-sm cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <h3 class="font-bold text-amber-900 dark:text-amber-300">Pending Payment: ${escapeHTML(storeName)}</h3>
-                  <p class="text-sm text-amber-800 dark:text-amber-400 mt-1">You have an order (${escapeHTML(p.orderId)}) pending payment screenshot upload. Click here to upload.</p>
-                </div>
-                <i class="fas fa-chevron-right text-amber-600 dark:text-amber-500 mt-1"></i>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
 
   let html = `<div class="p-3 fade-in">
-    ${pendingOrdersHtml}
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h2 class="text-2xl font-display font-semibold tracking-tight">Active Fundraisers</h2>
-      <button type="button" id="trackOrderBtn" class="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#151515] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200 transition-colors shadow-xs">
-        <i class="fas fa-receipt text-blue-600 dark:text-blue-400"></i>
-        <span>My Orders</span>
-      </button>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">`;
 
@@ -583,18 +612,6 @@ export async function renderLanding(container) {
   }
   html += `</div></div>`;
   container.innerHTML = html;
-
-  const trackBtn = document.getElementById('trackOrderBtn');
-  if (trackBtn) trackBtn.onclick = openOrderLookupModal;
-
-  container.querySelectorAll('.pending-order-card').forEach((card) => {
-    card.onclick = () => {
-      const p = pendingOrders[Number(card.dataset.pendingIdx)];
-      if (p) {
-        window.Router.navigate('payment', { orderId: p.orderId, email: p.email || '', amount: p.amount, name: p.name || '' });
-      }
-    };
-  });
 }
 
 export async function renderStoreInfo(container, storeId) {
@@ -614,26 +631,8 @@ export async function renderStoreInfo(container, storeId) {
   if (titleEl) titleEl.innerText = store.name;
 
   const actuallyOpen = isStoreOpen(store);
-  const storePendingOrders = getPendingOrders().filter((p) => p.storeId === storeId);
-
-  let pendingOrdersHtml = '';
-  if (storePendingOrders.length > 0) {
-    pendingOrdersHtml = `
-      <div class="mb-6 space-y-3">
-        ${storePendingOrders.map((p, idx) => `
-          <div data-store-pending-idx="${idx}" class="store-pending-card bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700/60 p-4 rounded-xl shadow-sm cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <h3 class="font-bold text-amber-900 dark:text-amber-300">Pending Payment for this Store</h3>
-                <p class="text-sm text-amber-800 dark:text-amber-400 mt-1">You have an order (${escapeHTML(p.orderId)}) pending payment screenshot upload. Click here to upload.</p>
-              </div>
-              <i class="fas fa-chevron-right text-amber-600 dark:text-amber-500 mt-1"></i>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  }
+  const storePendingOrders = getStorePendingOrders(storeId);
+  const pendingOrdersHtml = renderStorePendingBannerHtml(storePendingOrders);
 
   container.innerHTML = `
     <div class="fade-in pb-8">
@@ -641,10 +640,16 @@ export async function renderStoreInfo(container, storeId) {
       <div class="p-4 max-w-2xl mx-auto -mt-8 relative z-10">
         ${pendingOrdersHtml}
         <div class="bg-white dark:bg-[#111] p-5 rounded-2xl shadow-sm border border-gray-400 dark:border-gray-800">
-          ${actuallyOpen
-            ? `<button data-shop-id="${escapeHTML(storeId)}" onclick="Router.navigate('store_shop', {id: this.dataset.shopId})" class="w-full bg-gray-900 text-white dark:bg-white dark:text-gray-900 py-3 rounded-xl font-bold hover:shadow-lg transition-transform active:scale-95 text-lg mb-6 tracking-tight">Start Shopping</button>`
-            : `<button disabled class="w-full bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-300 py-3 rounded-xl font-bold text-lg mb-6 tracking-tight cursor-not-allowed">Fund Raising has Ended. Thanks For Supporting!</button>`
-          }
+          <div class="flex flex-col sm:flex-row gap-2.5 mb-6">
+            ${actuallyOpen
+              ? `<button data-shop-id="${escapeHTML(storeId)}" onclick="Router.navigate('store_shop', {id: this.dataset.shopId})" class="flex-1 bg-gray-900 text-white dark:bg-white dark:text-gray-900 py-3 px-4 rounded-xl font-bold hover:shadow-lg transition-transform active:scale-95 text-lg tracking-tight">Start Shopping</button>`
+              : `<button disabled class="flex-1 bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-300 py-3 px-4 rounded-xl font-bold text-base tracking-tight cursor-not-allowed">Fund Raising has Ended. Thanks For Supporting!</button>`
+            }
+            <button type="button" id="storeInfoMyOrdersBtn" class="inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#181818] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200 transition-colors shrink-0">
+              <i class="fas fa-receipt text-blue-600 dark:text-blue-400"></i>
+              <span>My Orders</span>
+            </button>
+          </div>
           <div class="prose dark:prose-invert prose-p:text-gray-600 dark:prose-p:text-gray-400 max-w-none text-sm leading-relaxed mb-6">${sanitizeHtml(store.infoHtml)}</div>
           ${actuallyOpen
             ? `<button data-shop-id="${escapeHTML(storeId)}" onclick="Router.navigate('store_shop', {id: this.dataset.shopId})" class="w-full bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white py-3 rounded-xl font-bold hover:shadow-md transition-transform active:scale-95 text-lg">Start Shopping</button>`
@@ -655,29 +660,89 @@ export async function renderStoreInfo(container, storeId) {
     </div>
   `;
 
-  container.querySelectorAll('.store-pending-card').forEach((card) => {
-    card.onclick = () => {
-      const p = storePendingOrders[Number(card.dataset.storePendingIdx)];
-      if (p) {
-        window.Router.navigate('payment', { orderId: p.orderId, email: p.email || '', amount: p.amount, name: p.name || '' });
-      }
-    };
-  });
+  const myOrdersBtn = document.getElementById('storeInfoMyOrdersBtn');
+  if (myOrdersBtn) myOrdersBtn.onclick = () => openOrderLookupModal(storeId);
+  bindStorePendingBanner(container, storePendingOrders);
 }
 
-function renderQtyControlHtml(product, inCart) {
+function getShopViewMode() {
+  try {
+    const saved = localStorage.getItem('shopViewMode');
+    if (saved === 'tile' || saved === 'list') return saved;
+  } catch {}
+  return 'list';
+}
+
+function setShopViewMode(mode) {
+  const clean = mode === 'tile' ? 'tile' : 'list';
+  try { localStorage.setItem('shopViewMode', clean); } catch {}
+  return clean;
+}
+
+function renderQtyControlHtml(product, inCart, isTile = false) {
   if (product.isAvailable === false) {
-    return `<span class="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800">Sold Out</span>`;
+    return `<span class="inline-flex items-center justify-center ${isTile ? 'w-full ' : ''}px-3 py-1.5 rounded-md text-xs font-bold bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800">Sold Out</span>`;
   }
   const safeId = escapeHTML(product.id);
   if (inCart) {
-    return `<div class="flex items-center bg-blue-50 dark:bg-gray-700 rounded-md border border-blue-100 dark:border-gray-600 h-8 w-fit shrink-0">
+    return `<div class="flex items-center ${isTile ? 'justify-between w-full' : 'w-fit'} bg-blue-50 dark:bg-gray-700 rounded-md border border-blue-100 dark:border-gray-600 h-8 shrink-0">
       <button data-pid="${safeId}" onclick="updateQty(this.dataset.pid, -1)" class="w-8 h-8 flex items-center justify-center font-bold text-lg text-blue-600 dark:text-blue-400">-</button>
       <span class="w-6 text-center font-semibold text-sm" id="qty-${safeId}">${inCart.qty}</span>
       <button data-pid="${safeId}" onclick="updateQty(this.dataset.pid, 1)" class="w-8 h-8 flex items-center justify-center font-bold text-lg text-blue-600 dark:text-blue-400">+</button>
     </div>`;
   }
-  return `<button data-pid="${safeId}" onclick="updateQty(this.dataset.pid, 1)" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-md text-sm font-semibold transition-transform hover:scale-[1.02] active:scale-95 whitespace-nowrap shrink-0">Add to Cart</button>`;
+  return `<button data-pid="${safeId}" onclick="updateQty(this.dataset.pid, 1)" class="${isTile ? 'w-full ' : ''}bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-transform hover:scale-[1.02] active:scale-95 whitespace-nowrap shrink-0">Add to Cart</button>`;
+}
+
+function renderShopProductsHtml(products, viewMode) {
+  if (!products || products.length === 0) {
+    return '<p class="text-sm text-gray-600 dark:text-gray-400 col-span-full">No items.</p>';
+  }
+  const isTile = viewMode === 'tile';
+  return products.map((p) => {
+    const inCart = State.cart.find((c) => c.id === p.id);
+    const soldOut = p.isAvailable === false;
+    const safeId = escapeHTML(p.id);
+
+    if (isTile) {
+      return `
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden flex flex-col h-full ${soldOut ? 'opacity-65' : ''}">
+          ${p.imageId
+            ? `<img src="${driveImageUrl(p.imageId)}" loading="lazy" decoding="async" class="w-full aspect-square object-cover bg-gray-100 dark:bg-gray-900">`
+            : '<div class="w-full aspect-square bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-400 text-xs">No Image</div>'
+          }
+          <div class="p-2.5 sm:p-3 flex-1 flex flex-col justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-sm sm:text-base leading-snug dark:text-white break-words">${escapeHTML(p.name)}</h3>
+              ${p.description ? `<p class="text-[11px] sm:text-xs text-gray-600 dark:text-gray-400 mt-1 break-words line-clamp-2">${escapeHTML(p.description)}</p>` : ''}
+              ${p.stockLimit ? `<p class="text-[10px] sm:text-[11px] text-amber-700 dark:text-amber-400 font-semibold mt-1">Limited batch (${p.stockLimit} max)</p>` : ''}
+            </div>
+            <div class="space-y-2 pt-1">
+              <div class="font-bold text-blue-600 dark:text-blue-400 text-base sm:text-lg">$${Number(p.price).toFixed(2)}</div>
+              <div id="btn-container-${safeId}" class="w-full flex items-center">${renderQtyControlHtml(p, inCart, true)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-3 flex gap-3 border border-gray-200 dark:border-gray-700 h-full ${soldOut ? 'opacity-65' : ''}">
+        ${p.imageId ? `<img src="${driveImageUrl(p.imageId)}" loading="lazy" decoding="async" class="w-24 h-24 shrink-0 self-start object-cover rounded-lg">` : '<div class="w-24 h-24 shrink-0 self-start bg-gray-200 dark:bg-gray-700 rounded-lg flex items-center justify-center text-gray-400 text-xs">No Image</div>'}
+        <div class="flex-1 min-w-0 flex flex-col justify-between h-full">
+          <div>
+            <h3 class="font-bold text-base sm:text-lg leading-tight dark:text-white break-words">${escapeHTML(p.name)}</h3>
+            <p class="text-xs text-gray-700 dark:text-gray-400 mt-1 break-words whitespace-pre-wrap">${escapeHTML(p.description || '')}</p>
+            ${p.stockLimit ? `<p class="text-[11px] text-amber-700 dark:text-amber-400 font-semibold mt-1">Limited batch (${p.stockLimit} max)</p>` : ''}
+          </div>
+          <div class="flex justify-between items-end mt-3 gap-2 flex-wrap">
+            <span class="font-bold text-blue-600 dark:text-blue-400 text-lg">$${Number(p.price).toFixed(2)}</span>
+            <div id="btn-container-${safeId}" class="shrink-0 flex items-center">${renderQtyControlHtml(p, inCart, false)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
 export async function renderStoreShop(container, storeId) {
@@ -695,14 +760,10 @@ export async function renderStoreShop(container, storeId) {
     State.cart = [];
   }
 
-  const pendingOrders = getPendingOrders();
-  if (pendingOrders.some((p) => p.storeId === storeId)) {
-    State.cart = [];
-    sessionStorage.removeItem('currentOrderRef');
-  }
-
   State.activeStoreId = storeId;
   saveState();
+  const titleEl = document.getElementById('appTitleDisplay');
+  if (titleEl) titleEl.innerText = store.name;
 
   const cachedProducts = sessionStorage.getItem(`products_${storeId}`);
   if (cachedProducts) {
@@ -720,9 +781,35 @@ export async function renderStoreShop(container, storeId) {
   saveState();
   updateCartCount();
 
+  const storePendingOrders = getStorePendingOrders(storeId);
+  const pendingOrdersHtml = renderStorePendingBannerHtml(storePendingOrders);
+  let viewMode = getShopViewMode();
+  const gridClassesFor = (m) => m === 'tile'
+    ? 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4'
+    : 'grid grid-cols-1 md:grid-cols-2 gap-3';
+
   container.innerHTML = `
     <div class="p-4 fade-in pb-24">
-      <h2 class="text-xl font-bold flex items-center gap-2 mb-4"><i class="fas fa-store"></i> ${escapeHTML(store.name)} Items</h2>
+      ${pendingOrdersHtml}
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <h2 class="text-xl font-bold flex items-center gap-2"><i class="fas fa-store"></i> ${escapeHTML(store.name)} Items</h2>
+        <div class="flex items-center gap-2">
+          <div class="inline-flex items-center rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#151515] p-0.5 shadow-xs" role="group" aria-label="Product view layout">
+            <button type="button" id="shopViewListBtn" aria-pressed="${viewMode === 'list'}" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg transition-colors ${viewMode === 'list' ? 'bg-gray-900 text-white dark:bg-white dark:text-black' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}">
+              <i class="fas fa-list text-[11px]"></i>
+              <span>List</span>
+            </button>
+            <button type="button" id="shopViewTileBtn" aria-pressed="${viewMode === 'tile'}" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg transition-colors ${viewMode === 'tile' ? 'bg-gray-900 text-white dark:bg-white dark:text-black' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}">
+              <i class="fas fa-th-large text-[11px]"></i>
+              <span>Tile</span>
+            </button>
+          </div>
+          <button type="button" id="shopMyOrdersBtn" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#151515] hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200 transition-colors shadow-xs">
+            <i class="fas fa-receipt text-blue-600 dark:text-blue-400"></i>
+            <span>My Orders</span>
+          </button>
+        </div>
+      </div>
 
       ${store.summaryImageId ? `
       <div class="relative w-full rounded-xl shadow-sm border border-gray-200 dark:border-gray-800 mb-6 overflow-hidden bg-white dark:bg-[#1a1a1a] z-10" style="height: 60vh;">
@@ -733,26 +820,8 @@ export async function renderStoreShop(container, storeId) {
       </div>` : ''}
       ${store.summaryPdfId ? `<a href="${drivePdfViewUrl(store.summaryPdfId)}" target="_blank" rel="noopener" class="block w-full bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 py-3 px-4 rounded-xl font-bold mb-6 text-center border border-blue-200 dark:border-blue-800 transition-colors hover:bg-blue-100 dark:hover:bg-blue-900/50"><i class="fas fa-file-pdf mr-2"></i> View ${escapeHTML(store.summaryPdfName || 'Products Summary PDF')}</a>` : ''}
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" id="productList">
-        ${State.products.length === 0 ? '<p>No items.</p>' : State.products.map((p) => {
-          const inCart = State.cart.find((c) => c.id === p.id);
-          const soldOut = p.isAvailable === false;
-          return `
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow p-3 flex gap-3 border dark:border-gray-700 h-full ${soldOut ? 'opacity-65' : ''}">
-            ${p.imageId ? `<img src="${driveImageUrl(p.imageId)}" loading="lazy" decoding="async" class="w-24 h-24 shrink-0 self-start object-cover rounded-md">` : '<div class="w-24 h-24 shrink-0 self-start bg-gray-200 dark:bg-gray-700 rounded-md flex items-center justify-center text-gray-400 text-xs">No Image</div>'}
-            <div class="flex-1 min-w-0 flex flex-col justify-between h-full">
-              <div>
-                <h3 class="font-bold text-lg leading-tight dark:text-white break-words">${escapeHTML(p.name)}</h3>
-                <p class="text-xs text-gray-700 dark:text-gray-400 mt-1 break-words whitespace-pre-wrap">${escapeHTML(p.description || '')}</p>
-                ${p.stockLimit ? `<p class="text-[11px] text-amber-700 dark:text-amber-400 font-semibold mt-1">Limited batch (${p.stockLimit} max)</p>` : ''}
-              </div>
-              <div class="flex justify-between items-end mt-3 gap-2 flex-wrap">
-                <span class="font-bold text-blue-600 dark:text-blue-400 text-lg">$${Number(p.price).toFixed(2)}</span>
-                <div id="btn-container-${escapeHTML(p.id)}" class="shrink-0 flex items-center">${renderQtyControlHtml(p, inCart)}</div>
-              </div>
-            </div>
-          </div>`;
-        }).join('')}
+      <div class="${gridClassesFor(viewMode)}" id="productList" data-view-mode="${viewMode}">
+        ${renderShopProductsHtml(State.products, viewMode)}
       </div>
 
       <div class="fixed bottom-0 left-0 right-0 p-4 bg-white dark:bg-gray-800 border-t dark:border-gray-700 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] z-30">
@@ -765,6 +834,37 @@ export async function renderStoreShop(container, storeId) {
       </div>
     </div>
   `;
+
+  const applyViewMode = (nextMode) => {
+    viewMode = setShopViewMode(nextMode);
+    const listEl = document.getElementById('productList');
+    const listBtn = document.getElementById('shopViewListBtn');
+    const tileBtn = document.getElementById('shopViewTileBtn');
+    if (listEl) {
+      listEl.className = gridClassesFor(viewMode);
+      listEl.dataset.viewMode = viewMode;
+      listEl.innerHTML = renderShopProductsHtml(State.products, viewMode);
+    }
+    const activeCls = 'inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg transition-colors bg-gray-900 text-white dark:bg-white dark:text-black';
+    const inactiveCls = 'inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg transition-colors text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
+    if (listBtn) {
+      listBtn.className = viewMode === 'list' ? activeCls : inactiveCls;
+      listBtn.setAttribute('aria-pressed', String(viewMode === 'list'));
+    }
+    if (tileBtn) {
+      tileBtn.className = viewMode === 'tile' ? activeCls : inactiveCls;
+      tileBtn.setAttribute('aria-pressed', String(viewMode === 'tile'));
+    }
+  };
+
+  const listViewBtn = document.getElementById('shopViewListBtn');
+  const tileViewBtn = document.getElementById('shopViewTileBtn');
+  if (listViewBtn) listViewBtn.onclick = () => applyViewMode('list');
+  if (tileViewBtn) tileViewBtn.onclick = () => applyViewMode('tile');
+
+  const shopMyOrdersBtn = document.getElementById('shopMyOrdersBtn');
+  if (shopMyOrdersBtn) shopMyOrdersBtn.onclick = () => openOrderLookupModal(storeId);
+  bindStorePendingBanner(container, storePendingOrders);
 
   if (store.summaryImageId) {
     loadPanzoom().then((pz) => {
@@ -801,7 +901,8 @@ export function updateQty(id, delta) {
   const btnContainer = document.getElementById(`btn-container-${id}`);
   if (btnContainer && product) {
     const inCart = State.cart.find((c) => c.id === id);
-    btnContainer.innerHTML = renderQtyControlHtml(product, inCart);
+    const isTile = document.getElementById('productList')?.dataset.viewMode === 'tile';
+    btnContainer.innerHTML = renderQtyControlHtml(product, inCart, isTile);
   }
 
   if (window.location.pathname === '/cart') {
@@ -873,7 +974,7 @@ export async function handleCartCheckout() {
       const res = await apiCall('SUBMIT_ORDER', { eventId: State.activeStoreId, order: payload });
       const finalAmount = res.totalAmount !== undefined ? Number(res.totalAmount).toFixed(2) : getCartTotal();
 
-      let pendingOrders = getPendingOrders().filter((p) => p.storeId !== State.activeStoreId);
+      let pendingOrders = getPendingOrders().filter((p) => p.orderId !== res.orderId);
       pendingOrders.push({
         storeId: State.activeStoreId,
         orderId: res.orderId,
@@ -997,7 +1098,7 @@ export async function handleOrderSubmit(e) {
   const res = await apiCall('SUBMIT_ORDER', { eventId: State.activeStoreId, order: payload });
   const finalAmount = res.totalAmount !== undefined ? Number(res.totalAmount).toFixed(2) : getCartTotal();
 
-  const pendingOrders = getPendingOrders().filter((p) => p.storeId !== State.activeStoreId);
+  const pendingOrders = getPendingOrders().filter((p) => p.orderId !== res.orderId);
   pendingOrders.push({
     storeId: State.activeStoreId,
     orderId: res.orderId,
@@ -1058,7 +1159,7 @@ export async function renderPaymentPage(container, params) {
         <div>
           ${!isRetail ? `
           <div class="bg-blue-50 dark:bg-blue-900/30 p-3 mb-4 rounded border border-blue-200 dark:border-blue-800 text-sm text-blue-800 dark:text-blue-300">
-            <i class="fas fa-info-circle mr-1"></i> Please make your payment using the QR code below and upload the screenshot here. You will receive an email confirmation once the screenshot is uploaded. You can view or edit your order anytime under <strong>My Orders</strong> on the home page. Alternatively, WhatsApp the payment screenshot to <strong>${escapeHTML(supportPhone)}</strong>.
+            <i class="fas fa-info-circle mr-1"></i> Please make your payment using the QR code below and upload the screenshot here. You will receive an email confirmation once the screenshot is uploaded. You can view or edit your order anytime under <strong>My Orders</strong> in this fundraiser. Alternatively, WhatsApp the payment screenshot to <strong>${escapeHTML(supportPhone)}</strong>.
           </div>` : ''}
           ${summaryHtml}
         </div>
@@ -1211,8 +1312,11 @@ export async function verifyPendingOrders() {
       });
       if (changed) {
         savePendingOrders(pendingOrders);
-        if (window.location.pathname === '/' || window.location.pathname === '/index.html') {
-          renderLanding(document.getElementById('app-container'));
+        const container = document.getElementById('app-container');
+        const path = window.location.pathname;
+        if (path.startsWith('/store/') && State.activeStoreId) {
+          if (path.endsWith('/shop')) renderStoreShop(container, State.activeStoreId);
+          else if (path.endsWith('/info')) renderStoreInfo(container, State.activeStoreId);
         }
       }
     }

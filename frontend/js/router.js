@@ -47,7 +47,7 @@ export async function renderView(view, params = {}) {
   container.innerHTML = '';
 
   if (view === 'landing') await renderLanding(container);
-  else if (view === 'my_orders') await renderMyOrdersPage(container);
+  else if (view === 'my_orders') await renderMyOrdersPage(container, params.id);
   else if (view === 'store_info') await renderStoreInfo(container, params.id);
   else if (view === 'store_shop') await renderStoreShop(container, params.id);
   else if (view === 'cart') await renderCartPage(container);
@@ -62,7 +62,14 @@ export async function renderView(view, params = {}) {
 export const Router = {
   navigate: async (view, params = {}) => {
     let path = '/';
-    if (view === 'my_orders') path = '/my-orders';
+    if (view === 'my_orders') {
+      const targetId = params.id || State.activeStoreId;
+      if (!targetId) {
+        path = '/';
+      } else {
+        path = `/store/${targetId}/orders`;
+      }
+    }
     else if (view === 'store_info') path = `/store/${params.id}/info`;
     else if (view === 'store_shop') path = `/store/${params.id}/shop`;
     else if (view === 'cart') path = '/cart';
@@ -87,11 +94,18 @@ export const Router = {
     let params = {};
 
     if (path === '/my-orders') {
-      view = 'my_orders';
+      if (State.activeStoreId) {
+        view = 'my_orders';
+        params.id = State.activeStoreId;
+      } else {
+        view = 'landing';
+      }
     } else if (path.startsWith('/store/')) {
       const parts = path.split('/');
       params.id = parts[2];
-      view = parts[3] === 'shop' ? 'store_shop' : 'store_info';
+      if (parts[3] === 'shop') view = 'store_shop';
+      else if (parts[3] === 'orders') view = 'my_orders';
+      else view = 'store_info';
     } else if (path === '/cart') {
       view = 'cart';
     } else if (path === '/checkout') {
