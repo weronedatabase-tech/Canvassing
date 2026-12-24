@@ -262,11 +262,11 @@ export async function renderMyOrdersPage(container) {
       <form id="myOrdersLookupForm" class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs mb-5 space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Email Address</label>
+            <label for="myOrdersEmail" class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">Email Address</label>
             <input type="email" id="myOrdersEmail" required value="${escapeHTML(savedCreds.email)}" placeholder="you@example.com" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">WhatsApp Number</label>
+            <label for="myOrdersPhone" class="block text-[11px] font-bold uppercase text-gray-600 dark:text-gray-400 mb-1">WhatsApp Number</label>
             <input type="tel" id="myOrdersPhone" required value="${escapeHTML(savedCreds.contact)}" placeholder="8-digit phone number" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
         </div>
@@ -279,6 +279,212 @@ export async function renderMyOrdersPage(container) {
 
   const resultsBox = document.getElementById('myOrdersResults');
   const form = document.getElementById('myOrdersLookupForm');
+
+  let activeFilter = 'all';
+  let activeStoreFilter = 'all';
+  let activeSearch = '';
+
+  const getOrderStage = (o) => {
+    if (o.status === 'Collected') return 'collected';
+    if (o.paymentConfirmed) return 'confirmed';
+    if (o.hasReceipt) return 'receipt';
+    return 'awaiting';
+  };
+
+  const renderOrderCards = (orders, email, contact) => {
+    const counts = { all: orders.length, awaiting: 0, receipt: 0, confirmed: 0, collected: 0 };
+    const storeNames = [];
+    orders.forEach((o) => {
+      counts[getOrderStage(o)] += 1;
+      if (o.storeName && !storeNames.includes(o.storeName)) storeNames.push(o.storeName);
+    });
+
+    if (activeFilter !== 'all' && counts[activeFilter] === 0) activeFilter = 'all';
+    if (activeStoreFilter !== 'all' && !storeNames.includes(activeStoreFilter)) activeStoreFilter = 'all';
+
+    const q = activeSearch.trim().toLowerCase();
+    const filtered = orders.filter((o) => {
+      if (activeFilter !== 'all' && getOrderStage(o) !== activeFilter) return false;
+      if (activeStoreFilter !== 'all' && o.storeName !== activeStoreFilter) return false;
+      if (q) {
+        const itemsText = (o.items || []).map((i) => i.name).join(' ').toLowerCase();
+        const hay = `${o.orderId || ''} ${o.storeName || ''} ${o.customer || ''} ${itemsText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const filterChips = [
+      { key: 'all', label: 'All', count: counts.all },
+      { key: 'awaiting', label: 'Awaiting Payment', count: counts.awaiting },
+      ...(counts.receipt > 0 ? [{ key: 'receipt', label: 'Receipt Uploaded', count: counts.receipt }] : []),
+      { key: 'confirmed', label: 'Confirmed', count: counts.confirmed },
+      { key: 'collected', label: 'Collected', count: counts.collected }
+    ];
+
+    const controlsHtml = orders.length > 1 ? `
+      <div class="mb-3 space-y-2">
+        <div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter orders by status">
+          ${filterChips.map((c) => {
+            const isActive = activeFilter === c.key;
+            return `<button type="button" data-filter="${c.key}" class="my-ord-filter-chip px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${isActive ? 'bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-black dark:border-white' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100 dark:bg-[#111] dark:text-gray-300 dark:border-gray-700 dark:hover:bg-gray-800'}">${escapeHTML(c.label)} <span class="opacity-70">(${c.count})</span></button>`;
+          }).join('')}
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <div class="relative flex-1">
+            <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-400"></i>
+            <input type="search" id="myOrdersFilterInput" value="${escapeHTML(activeSearch)}" placeholder="Search Order ID, item, or fundraiser..." class="w-full pl-8 pr-3 py-1.5 border border-gray-300 dark:border-gray-700 rounded-lg text-xs bg-white dark:bg-[#111] focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+          ${storeNames.length > 1 ? `
+            <select id="myOrdersStoreSelect" aria-label="Filter by fundraiser" class="px-2.5 py-1.5 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-semibold bg-white dark:bg-[#111]">
+              <option value="all" ${activeStoreFilter === 'all' ? 'selected' : ''}>All Fundraisers</option>
+              ${storeNames.map((sn) => `<option value="${escapeHTML(sn)}" ${activeStoreFilter === sn ? 'selected' : ''}>${escapeHTML(sn)}</option>`).join('')}
+            </select>
+          ` : ''}
+        </div>
+      </div>
+    ` : '';
+
+    const countSummary = orders.length === 1
+      ? '1 Order Found'
+      : (filtered.length === orders.length
+        ? `${orders.length} Orders Found`
+        : `Showing ${filtered.length} of ${orders.length} Orders`);
+
+    resultsBox.innerHTML = `
+      ${controlsHtml}
+      <p class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2.5">${countSummary}</p>
+      <div class="space-y-3">
+        ${filtered.length === 0 ? `
+          <div class="p-6 text-center rounded-xl border border-gray-300 dark:border-gray-800 bg-white dark:bg-[#111] text-sm text-gray-600 dark:text-gray-400">
+            No orders match the current filter.
+          </div>
+        ` : filtered.map((o) => {
+          const origIdx = orders.indexOf(o);
+          const pocPhone = (o.supportWhatsApp || '').trim() || '83282989';
+          const waUrl = buildPocWhatsAppUrl(pocPhone, o.orderId, o.customer, o.storeName);
+          const dateStr = o.date ? new Date(o.date).toLocaleDateString() : '';
+
+          const paymentLabel = o.paymentConfirmed
+            ? 'Payment Confirmed'
+            : (o.hasReceipt ? 'Receipt Uploaded' : 'Awaiting Payment');
+          const paymentClass = o.paymentConfirmed
+            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+            : (o.hasReceipt
+              ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300'
+              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300');
+
+          const isCollected = o.status === 'Collected';
+          const collectionLabel = isCollected
+            ? 'Collected'
+            : (o.paymentConfirmed ? 'Pending Collection' : 'Not Collected');
+          const collectionClass = isCollected
+            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+            : (o.paymentConfirmed
+              ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300'
+              : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300');
+
+          return `
+            <div class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <h3 class="font-bold text-base text-gray-900 dark:text-white break-words">${escapeHTML(o.storeName)}</h3>
+                  <p class="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">${escapeHTML(o.orderId)}${dateStr ? ` &middot; ${escapeHTML(dateStr)}` : ''}</p>
+                </div>
+                <span class="font-bold text-lg text-blue-600 dark:text-blue-400 shrink-0">$${Number(o.total).toFixed(2)}</span>
+              </div>
+
+              <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <span class="px-2.5 py-0.5 rounded-full ${paymentClass}">${paymentLabel}</span>
+                <span class="px-2.5 py-0.5 rounded-full ${collectionClass}">${collectionLabel}</span>
+              </div>
+
+              <ul class="text-xs text-gray-700 dark:text-gray-300 list-disc pl-4 space-y-0.5 bg-gray-50 dark:bg-black/40 p-2.5 rounded-lg border border-gray-200 dark:border-gray-800">
+                ${(o.items || []).map((i) => `<li>${i.qty}x ${escapeHTML(i.name)} — $${Number(i.total).toFixed(2)}</li>`).join('')}
+              </ul>
+
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                ${o.canEdit ? `<button type="button" data-ord-idx="${origIdx}" class="cust-edit-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black transition-colors"><i class="fas fa-edit mr-1"></i>Edit Order</button>` : ''}
+                ${o.canUploadProof ? `<button type="button" data-ord-idx="${origIdx}" class="cust-pay-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-green-600 hover:bg-green-700 text-white transition-colors"><i class="fas fa-qrcode mr-1"></i>${o.hasReceipt ? 'PayNow / Update Receipt' : 'PayNow / Upload Receipt'}</button>` : ''}
+                ${!o.canEdit ? `<span class="text-[11px] text-gray-500 dark:text-gray-400 italic">${o.paymentConfirmed || isCollected ? 'Order confirmed/collected — contact POC for changes.' : 'Fundraiser closed.'}</span>` : ''}
+              </div>
+
+              <div class="pt-2.5 border-t border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600 dark:text-gray-400">
+                <span>Need to cancel this order? Contact POC:</span>
+                <a href="${waUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-700 text-white font-bold text-xs transition-colors">
+                  <i class="fab fa-whatsapp"></i> WhatsApp ${escapeHTML(pocPhone)}
+                </a>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    resultsBox.querySelectorAll('.my-ord-filter-chip').forEach((chip) => {
+      chip.onclick = () => {
+        activeFilter = chip.dataset.filter || 'all';
+        renderOrderCards(orders, email, contact);
+      };
+    });
+
+    const filterInput = resultsBox.querySelector('#myOrdersFilterInput');
+    if (filterInput) {
+      filterInput.oninput = (ev) => {
+        const caret = ev.target.selectionStart;
+        activeSearch = ev.target.value;
+        renderOrderCards(orders, email, contact);
+        const nextInput = resultsBox.querySelector('#myOrdersFilterInput');
+        if (nextInput) {
+          nextInput.focus();
+          if (typeof caret === 'number') nextInput.setSelectionRange(caret, caret);
+        }
+      };
+    }
+
+    const storeSelect = resultsBox.querySelector('#myOrdersStoreSelect');
+    if (storeSelect) {
+      storeSelect.onchange = (ev) => {
+        activeStoreFilter = ev.target.value;
+        renderOrderCards(orders, email, contact);
+      };
+    }
+
+    resultsBox.querySelectorAll('.cust-edit-order-btn').forEach((b) => {
+      b.onclick = () => {
+        const ord = orders[Number(b.dataset.ordIdx)];
+        if (ord) openCustomerEditOrderModal(ord, { email, contact }, () => runLookup(email, contact));
+      };
+    });
+
+    resultsBox.querySelectorAll('.cust-pay-order-btn').forEach((b) => {
+      b.onclick = () => {
+        const ord = orders[Number(b.dataset.ordIdx)];
+        if (!ord) return;
+        const pending = getPendingOrders().filter((p) => p.orderId !== ord.orderId);
+        pending.push({
+          storeId: ord.eventId,
+          orderId: ord.orderId,
+          orderToken: ord.orderToken,
+          email: ord.email || email,
+          contact: ord.contact || contact,
+          name: ord.customer || '',
+          amount: Number(ord.total).toFixed(2),
+          cart: ord.items || [],
+          date: Date.now()
+        });
+        savePendingOrders(pending);
+        State.activeStoreId = ord.eventId;
+        saveState();
+        window.Router.navigate('payment', {
+          orderId: ord.orderId,
+          email: ord.email || email,
+          amount: Number(ord.total).toFixed(2),
+          name: ord.customer || ''
+        });
+      };
+    });
+  };
 
   const runLookup = async (email, contact) => {
     const btn = document.getElementById('myOrdersSearchBtn');
@@ -299,88 +505,7 @@ export async function renderMyOrdersPage(container) {
         return;
       }
 
-      resultsBox.innerHTML = `
-        <p class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2.5">${orders.length} ${orders.length === 1 ? 'Order' : 'Orders'} Found</p>
-        <div class="space-y-3">
-          ${orders.map((o, idx) => {
-            const pocPhone = (o.supportWhatsApp || '').trim() || '83282989';
-            const waUrl = buildPocWhatsAppUrl(pocPhone, o.orderId, o.customer, o.storeName);
-            const dateStr = o.date ? new Date(o.date).toLocaleDateString() : '';
-            return `
-              <div class="bg-white dark:bg-[#111] p-4 rounded-xl border border-gray-300 dark:border-gray-800 shadow-xs space-y-2.5">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <h3 class="font-bold text-base text-gray-900 dark:text-white break-words">${escapeHTML(o.storeName)}</h3>
-                    <p class="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">${escapeHTML(o.orderId)}${dateStr ? ` &middot; ${escapeHTML(dateStr)}` : ''}</p>
-                  </div>
-                  <span class="font-bold text-lg text-blue-600 dark:text-blue-400 shrink-0">$${Number(o.total).toFixed(2)}</span>
-                </div>
-
-                <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                  <span class="px-2.5 py-0.5 rounded-full ${o.paymentConfirmed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}">
-                    ${o.paymentConfirmed ? 'Payment Confirmed' : (o.hasReceipt ? 'Receipt Uploaded' : 'Awaiting Payment')}
-                  </span>
-                  <span class="px-2.5 py-0.5 rounded-full ${o.status === 'Collected' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'}">
-                    ${escapeHTML(o.status || 'Pending')}
-                  </span>
-                </div>
-
-                <ul class="text-xs text-gray-700 dark:text-gray-300 list-disc pl-4 space-y-0.5 bg-gray-50 dark:bg-black/40 p-2.5 rounded-lg border border-gray-200 dark:border-gray-800">
-                  ${(o.items || []).map((i) => `<li>${i.qty}x ${escapeHTML(i.name)} — $${Number(i.total).toFixed(2)}</li>`).join('')}
-                </ul>
-
-                <div class="flex flex-wrap items-center gap-2 pt-1">
-                  ${o.canEdit ? `<button type="button" data-ord-idx="${idx}" class="cust-edit-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black transition-colors"><i class="fas fa-edit mr-1"></i>Edit Order</button>` : ''}
-                  ${o.canUploadProof ? `<button type="button" data-ord-idx="${idx}" class="cust-pay-order-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-green-600 hover:bg-green-700 text-white transition-colors"><i class="fas fa-qrcode mr-1"></i>${o.hasReceipt ? 'PayNow / Update Receipt' : 'PayNow / Upload Receipt'}</button>` : ''}
-                  ${!o.canEdit ? `<span class="text-[11px] text-gray-500 dark:text-gray-400 italic">${o.paymentConfirmed || o.status === 'Collected' ? 'Order confirmed/collected — contact POC for changes.' : 'Fundraiser closed.'}</span>` : ''}
-                </div>
-
-                <div class="pt-2.5 border-t border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600 dark:text-gray-400">
-                  <span>Need to cancel this order? Contact POC:</span>
-                  <a href="${waUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-green-600 hover:bg-green-700 text-white font-bold text-xs transition-colors">
-                    <i class="fab fa-whatsapp"></i> WhatsApp ${escapeHTML(pocPhone)}
-                  </a>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
-
-      resultsBox.querySelectorAll('.cust-edit-order-btn').forEach((b) => {
-        b.onclick = () => {
-          const ord = orders[Number(b.dataset.ordIdx)];
-          if (ord) openCustomerEditOrderModal(ord, { email, contact }, () => runLookup(email, contact));
-        };
-      });
-
-      resultsBox.querySelectorAll('.cust-pay-order-btn').forEach((b) => {
-        b.onclick = () => {
-          const ord = orders[Number(b.dataset.ordIdx)];
-          if (!ord) return;
-          const pending = getPendingOrders().filter((p) => p.orderId !== ord.orderId);
-          pending.push({
-            storeId: ord.eventId,
-            orderId: ord.orderId,
-            orderToken: ord.orderToken,
-            email: ord.email || email,
-            contact: ord.contact || contact,
-            name: ord.customer || '',
-            amount: Number(ord.total).toFixed(2),
-            cart: ord.items || [],
-            date: Date.now()
-          });
-          savePendingOrders(pending);
-          State.activeStoreId = ord.eventId;
-          saveState();
-          window.Router.navigate('payment', {
-            orderId: ord.orderId,
-            email: ord.email || email,
-            amount: Number(ord.total).toFixed(2),
-            name: ord.customer || ''
-          });
-        };
-      });
+      renderOrderCards(orders, email, contact);
     } catch (err) {
       resultsBox.innerHTML = `<div class="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300">${escapeHTML(err.message)}</div>`;
     } finally {
