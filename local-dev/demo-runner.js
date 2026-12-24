@@ -304,8 +304,8 @@
       document.getElementById('ep-cancel')?.click();
       await sleep(400);
 
-      // Step 9: Orders Tab -> Receipt/Docs Manager (Add Document) & Confirm Payment
-      updateHud(9, totalSteps, 'Receipt / Docs Manager & Payment Confirmation', 'Opening new Receipt / Docs modal to attach a communication screenshot, then confirming payment (zero native popups).');
+      // Step 9: Orders Tab -> Compact Toolbar, Clean Order Files Modal & Payment Confirmation
+      updateHud(9, totalSteps, 'Clean Orders Toolbar & Order Files Modal', 'Showing the compact single-row search + Filter drawer and streamlined 1-step Order Files modal.');
       const ordersTab = document.getElementById('tab-orders');
       highlightEl(ordersTab);
       ordersTab.click();
@@ -320,7 +320,7 @@
           await waitFor('#orderDocsModal');
           await sleep(700);
           const labelInput = document.getElementById('odm-doc-label');
-          if (labelInput) await typeValue(labelInput, 'WhatsApp Pickup Confirmation');
+          if (labelInput) await typeValue(labelInput, 'WhatsApp Chat');
           const docFileInput = document.getElementById('odm-doc-files');
           if (docFileInput && typeof DataTransfer !== 'undefined') {
             const dt = new DataTransfer();
@@ -328,16 +328,10 @@
             dt.items.add(new File([bytes], 'whatsapp_chat.png', { type: 'image/png' }));
             docFileInput.files = dt.files;
             docFileInput.dispatchEvent(new Event('change', { bubbles: true }));
-          }
-          const addDocBtn = document.getElementById('odm-add-doc-btn');
-          if (addDocBtn) {
-            highlightEl(addDocBtn);
-            await sleep(450);
-            addDocBtn.click();
             await waitNotLoading();
-            await sleep(1000);
+            await sleep(1100);
           }
-          document.getElementById('odm-done')?.click();
+          document.getElementById('odm-close')?.click();
           await sleep(600);
         }
 

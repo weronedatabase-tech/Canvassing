@@ -33,52 +33,75 @@ export function refreshSummaryPanel(storeId) {
 export function renderOrdersPanelHtml(orders, storeId) {
   const safeStoreId = escapeHTML(storeId);
   return `
-    <div id="ordersLiveStatsBar" class="mb-3 p-2.5 rounded-xl bg-gray-100 dark:bg-[#1a1a1a] border border-gray-300 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-      <div id="ordersCounterText" class="text-gray-700 dark:text-gray-300"></div>
-      <div class="flex items-center gap-2">
-        <button type="button" data-sid="${safeStoreId}" onclick="exportCollectionCsv(this.dataset.sid)" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold flex items-center gap-1.5">
-          <i class="fas fa-file-csv text-emerald-600"></i> Collection CSV
-        </button>
-        <button type="button" data-sid="${safeStoreId}" onclick="printCollectionChecklist(this.dataset.sid)" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold flex items-center gap-1.5">
-          <i class="fas fa-print text-blue-600"></i> Print Checklist
-        </button>
+    <div class="mb-2.5 flex items-center gap-2">
+      <div class="relative flex-1 min-w-0">
+        <i class="fas fa-search absolute left-3 top-3 text-gray-400 text-xs"></i>
+        <input type="text" id="orderSearch" oninput="debouncedFilterAdminOrders()" placeholder="Search name, phone, ID..." class="w-full pl-8 pr-8 py-2 border border-gray-300 dark:border-gray-800 rounded-lg text-sm bg-white dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-gray-400 transition-all">
+        <button type="button" onclick="document.getElementById('orderSearch').value=''; filterAdminOrders();" class="absolute right-2.5 top-2.5 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors" title="Clear"><i class="fas fa-times text-xs"></i></button>
+      </div>
+      <button type="button" id="toggleOrdersFilterBtn" onclick="toggleOrdersFilterDrawer()" class="relative shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-800 bg-white dark:bg-[#1a1a1a] hover:bg-gray-100 dark:hover:bg-gray-800 text-xs font-bold text-gray-700 dark:text-gray-200 transition-colors">
+        <i class="fas fa-sliders-h text-[11px]"></i>
+        <span>Filter</span>
+        <span id="ordersFilterActiveDot" class="hidden w-2 h-2 rounded-full bg-blue-600"></span>
+      </button>
+    </div>
+
+    <div id="ordersFilterDrawer" class="hidden mb-3 p-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-[#161616] space-y-2.5">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <select id="orderFilter" onchange="filterAdminOrders()" class="p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-medium bg-white dark:bg-[#1f1f1f]">
+          <option value="all">Status: All</option>
+          <option value="not_collected">Not Collected</option>
+          <option value="collected">Collected</option>
+          <option value="paid">Paid</option>
+          <option value="unpaid">Unpaid</option>
+          <option value="has_receipt">Has Receipt</option>
+          <option value="no_receipt">Missing Receipt</option>
+        </select>
+        <select id="orderTypeFilter" onchange="filterAdminOrders()" class="p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-medium bg-white dark:bg-[#1f1f1f]">
+          <option value="all">Type: All</option>
+          <option value="Volunteer">Volunteer</option>
+          <option value="Friend of Volunteer">Friend of Volunteer</option>
+          <option value="Caregiver">Caregiver</option>
+          <option value="Public">Public</option>
+        </select>
+        <select id="orderSort" onchange="sortAndRenderAdminOrders('${safeStoreId}')" class="p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs font-medium bg-white dark:bg-[#1f1f1f]">
+          <option value="newest">Sort: Newest</option>
+          <option value="oldest">Sort: Oldest</option>
+          <option value="name">Sort: Name A–Z</option>
+          <option value="amount">Sort: Highest $</option>
+        </select>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-gray-200 dark:border-gray-800">
+        <div class="flex items-center gap-2">
+          <button type="button" data-sid="${safeStoreId}" onclick="exportCollectionCsv(this.dataset.sid)" class="px-2.5 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-[11px] font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-file-csv text-emerald-600 mr-1"></i>CSV</button>
+          <button type="button" data-sid="${safeStoreId}" onclick="printCollectionChecklist(this.dataset.sid)" class="px-2.5 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-[11px] font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-print text-blue-600 mr-1"></i>Print</button>
+        </div>
+        <button type="button" data-sid="${safeStoreId}" onclick="resetOrdersFilters(this.dataset.sid)" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline">Reset</button>
       </div>
     </div>
 
-    <div class="mb-4 flex flex-wrap gap-2">
-      <div class="relative flex-1 min-w-[210px]">
-        <i class="fas fa-search absolute left-3 top-3.5 text-gray-400 text-sm"></i>
-        <input type="text" id="orderSearch" oninput="debouncedFilterAdminOrders()" placeholder="Search Name, Phone, ID, Remark..." class="w-full px-9 py-2.5 border border-gray-400 dark:border-gray-800 rounded-lg text-sm dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-gray-900 transition-all">
-        <button type="button" onclick="document.getElementById('orderSearch').value=''; filterAdminOrders();" class="absolute right-3 top-3 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors" title="Clear Search"><i class="fas fa-times"></i></button>
-      </div>
-      <select id="orderFilter" onchange="filterAdminOrders()" class="p-2.5 border border-gray-400 dark:border-gray-800 rounded-lg text-sm dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-gray-900 transition-all">
-        <option value="all">All Orders</option>
-        <option value="not_collected">Not Collected</option>
-        <option value="collected">Collected</option>
-        <option value="paid">Paid</option>
-        <option value="unpaid">Unpaid</option>
-        <option value="has_receipt">Has Receipt</option>
-        <option value="no_receipt">Missing Receipt</option>
-      </select>
-      <select id="orderTypeFilter" onchange="filterAdminOrders()" class="p-2.5 border border-gray-400 dark:border-gray-800 rounded-lg text-sm dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-gray-900 transition-all">
-        <option value="all">All Types</option>
-        <option value="Volunteer">Volunteer</option>
-        <option value="Friend of Volunteer">Friend of Volunteer</option>
-        <option value="Caregiver">Caregiver</option>
-        <option value="Public">Public</option>
-      </select>
-      <select id="orderSort" onchange="sortAndRenderAdminOrders('${safeStoreId}')" class="p-2.5 border border-gray-400 dark:border-gray-800 rounded-lg text-sm dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-gray-900 transition-all">
-        <option value="newest">Newest First</option>
-        <option value="oldest">Oldest First</option>
-        <option value="name">Customer A–Z</option>
-        <option value="amount">Highest Total</option>
-      </select>
-    </div>
+    <div id="ordersCounterText" class="mb-2.5 px-0.5 text-[11px] font-medium text-gray-500 dark:text-gray-400"></div>
 
-    <div id="ordersList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 h-[calc(100vh-330px)] overflow-y-auto pr-1">
+    <div id="ordersList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 h-[calc(100vh-250px)] overflow-y-auto pr-1">
       ${renderOrderList(orders, storeId)}
     </div>
   `;
+}
+
+export function toggleOrdersFilterDrawer() {
+  document.getElementById('ordersFilterDrawer')?.classList.toggle('hidden');
+}
+
+export function resetOrdersFilters(storeId) {
+  const s = document.getElementById('orderSearch');
+  const f = document.getElementById('orderFilter');
+  const t = document.getElementById('orderTypeFilter');
+  const sort = document.getElementById('orderSort');
+  if (s) s.value = '';
+  if (f) f.value = 'all';
+  if (t) t.value = 'all';
+  if (sort) sort.value = 'newest';
+  sortAndRenderAdminOrders(storeId);
 }
 
 export function renderOrderRemarkContent(storeId, orderId, remarks) {
@@ -259,9 +282,16 @@ export function filterAdminOrders() {
     }
   });
 
+  const activeDot = document.getElementById('ordersFilterActiveDot');
+  if (activeDot) {
+    const sortVal = document.getElementById('orderSort')?.value || 'newest';
+    activeDot.classList.toggle('hidden', filter === 'all' && typeFilter === 'all' && sortVal === 'newest');
+  }
+
   const counterEl = document.getElementById('ordersCounterText');
   if (counterEl) {
-    counterEl.innerHTML = `Showing <strong>${visibleCount}</strong> of <strong>${totalOrders}</strong> orders &middot; Paid: <strong class="text-emerald-600 dark:text-emerald-400">$${visiblePaidAmt.toFixed(2)}</strong> / $${visibleTotalAmt.toFixed(2)} &middot; Collected: <strong>${visibleCollected}/${visibleCount}</strong>`;
+    const countLabel = visibleCount === totalOrders ? `${totalOrders} orders` : `${visibleCount}/${totalOrders} orders`;
+    counterEl.innerHTML = `${countLabel} &middot; ${visibleCollected} collected &middot; <span class="text-emerald-600 dark:text-emerald-400 font-semibold">$${visiblePaidAmt.toFixed(2)}</span> / $${visibleTotalAmt.toFixed(2)} paid`;
   }
 }
 
@@ -479,97 +509,84 @@ export function adminOrderDocsModal(eventId, orderId) {
   div.id = 'orderDocsModal';
   div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4';
 
+  const closeModal = () => {
+    document.removeEventListener('keydown', onKey);
+    div.remove();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') closeModal(); };
+  document.addEventListener('keydown', onKey);
+  div.addEventListener('click', (e) => { if (e.target === div) closeModal(); });
+
   const renderModalBody = () => {
     const liveOrder = State.ordersCache.find((o) => o.orderId === orderId) || order;
     const hasReceipt = Boolean(liveOrder.imageUrl && liveOrder.imageUrl !== 'No Image');
     const docs = Array.isArray(liveOrder.documents) ? liveOrder.documents : [];
 
     div.innerHTML = `
-      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
-        <div class="flex items-start justify-between gap-3 mb-4">
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-4 sm:p-5 rounded-2xl shadow-2xl max-w-md w-full border border-gray-200 dark:border-gray-800 max-h-[85vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-gray-200 dark:border-gray-800">
           <div class="min-w-0">
-            <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-paperclip text-blue-600"></i> Receipt &amp; Order Documents</h3>
-            <p class="text-xs text-gray-500 dark:text-gray-400 break-all mt-0.5">${escapeHTML(liveOrder.customer)} &middot; <span class="font-mono">${escapeHTML(liveOrder.orderId)}</span></p>
+            <h3 class="text-base font-bold">Order Files</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-400 truncate">${escapeHTML(liveOrder.customer)} &middot; <span class="font-mono">${escapeHTML(liveOrder.orderId)}</span></p>
           </div>
           <button type="button" id="odm-close" class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 text-xl leading-none px-1">&times;</button>
         </div>
 
-        <!-- Section 1: Primary Payment Receipt -->
-        <div class="p-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 mb-4">
-          <div class="flex items-center justify-between gap-2 mb-2.5">
-            <h4 class="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
-              <i class="fas fa-file-invoice text-blue-600 dark:text-blue-400"></i> Payment Receipt
-            </h4>
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${hasReceipt ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' : 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300'}">${hasReceipt ? 'Uploaded' : 'None'}</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            ${hasReceipt ? `
-              <a href="${escapeHTML(liveOrder.imageUrl)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors"><i class="fas fa-external-link-alt text-[10px]"></i> View Receipt</a>
-              <button type="button" id="odm-replace-receipt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 dark:bg-amber-950/60 dark:hover:bg-amber-900/70 dark:text-amber-200 border border-amber-300 dark:border-amber-700 transition-colors"><i class="fas fa-sync-alt text-[10px]"></i> Replace Receipt</button>
-              <button type="button" id="odm-remove-receipt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-red-100 hover:bg-red-200 text-red-700 dark:bg-red-950/50 dark:hover:bg-red-900/60 dark:text-red-300 transition-colors"><i class="fas fa-trash-alt text-[10px]"></i> Remove</button>
-            ` : `
-              <button type="button" id="odm-replace-receipt-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors"><i class="fas fa-upload text-[10px]"></i> Upload Payment Receipt</button>
-            `}
-            <input type="file" id="odm-receipt-input" accept="image/*" class="hidden">
-          </div>
-        </div>
-
-        <!-- Section 2: Additional Documents & Communications -->
-        <div class="p-4 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60">
-          <div class="flex items-center justify-between gap-2 mb-3">
-            <h4 class="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
-              <i class="fas fa-folder-open text-indigo-600 dark:text-indigo-400"></i> Additional Documents &amp; Images (${docs.length})
-            </h4>
-          </div>
-
-          <div class="space-y-2 mb-4" id="odm-docs-list">
-            ${docs.length === 0
-              ? '<p class="text-xs text-gray-500 dark:text-gray-400 italic">No additional documents attached yet. Add WhatsApp screenshots, transfer slips, or PDFs below.</p>'
-              : docs.map((d) => {
-                  const isPdf = (d.mimeType || '').includes('pdf');
-                  const isImg = (d.mimeType || '').startsWith('image/');
-                  const icon = isPdf ? 'fa-file-pdf text-red-500' : (isImg ? 'fa-image text-indigo-500' : 'fa-file-alt text-gray-500');
-                  const dateStr = d.uploadedAt ? new Date(d.uploadedAt).toLocaleString() : '';
-                  return `
-                    <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
-                      <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                        <i class="fas ${icon} text-base shrink-0"></i>
-                        <div class="min-w-0">
-                          <p class="text-xs font-bold text-gray-900 dark:text-gray-100 truncate">${escapeHTML(d.name || d.fileName || 'Document')}</p>
-                          ${dateStr ? `<p class="text-[10px] text-gray-500 dark:text-gray-400">${escapeHTML(dateStr)}</p>` : ''}
-                        </div>
-                      </div>
-                      <div class="flex items-center gap-2 shrink-0">
-                        <a href="${escapeHTML(d.url)}" target="_blank" rel="noopener" class="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline px-2 py-1">View</a>
-                        <button type="button" data-doc-id="${escapeHTML(d.id)}" data-doc-name="${escapeHTML(d.name || d.fileName || 'Document')}" class="odm-del-doc text-xs font-bold text-red-500 hover:text-red-700 p-1" title="Remove Document"><i class="fas fa-trash-alt"></i></button>
-                      </div>
-                    </div>
-                  `;
-                }).join('')
-            }
-          </div>
-
-          <form id="odm-add-doc-form" class="space-y-2.5 pt-3 border-t border-gray-300 dark:border-gray-700">
-            <p class="text-xs font-bold text-gray-800 dark:text-gray-200">Add Document / Communication Screenshot</p>
-            <input type="text" id="odm-doc-label" placeholder="Optional label (e.g. WhatsApp chat, 2nd transfer slip)" class="w-full p-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs bg-white dark:bg-black text-gray-900 dark:text-white">
-            <div class="relative">
-              <label id="odm-doc-file-label" for="odm-doc-files" class="block w-full text-center p-2.5 border border-dashed border-gray-400 dark:border-gray-600 rounded-lg cursor-pointer text-xs bg-white dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">Choose Image(s) or Document(s) (JPG, PNG, PDF, DOC...)</label>
-              <input type="file" id="odm-doc-files" multiple accept="image/*,.pdf,.doc,.docx,.txt,.csv,.xls,.xlsx" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+        <!-- Unified compact file list -->
+        <div class="divide-y divide-gray-200 dark:divide-gray-800 my-2">
+          <!-- Primary Payment Receipt row -->
+          <div class="py-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <i class="fas fa-file-invoice text-blue-600 dark:text-blue-400 shrink-0"></i>
+              <div class="min-w-0">
+                <p class="text-sm font-semibold truncate">Payment Receipt</p>
+                <p class="text-[11px] ${hasReceipt ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}">${hasReceipt ? 'Uploaded' : 'Not uploaded'}</p>
+              </div>
             </div>
-            <button type="submit" id="odm-add-doc-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5">
-              <i class="fas fa-plus"></i> Add Document(s) to Order
-            </button>
-          </form>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${hasReceipt ? `
+                <a href="${escapeHTML(liveOrder.imageUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 transition-colors">View</a>
+                <button type="button" id="odm-replace-receipt-btn" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-200 transition-colors">Replace</button>
+                <button type="button" id="odm-remove-receipt-btn" class="p-1.5 rounded-lg text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors" title="Remove Receipt"><i class="fas fa-trash-alt"></i></button>
+              ` : `
+                <button type="button" id="odm-replace-receipt-btn" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors">Upload</button>
+              `}
+              <input type="file" id="odm-receipt-input" accept="image/*" class="hidden">
+            </div>
+          </div>
+
+          <!-- Additional Document rows -->
+          ${docs.map((d) => {
+            const isPdf = (d.mimeType || '').includes('pdf');
+            const isImg = (d.mimeType || '').startsWith('image/');
+            const icon = isPdf ? 'fa-file-pdf text-red-500' : (isImg ? 'fa-image text-indigo-500' : 'fa-file-alt text-gray-500');
+            return `
+              <div class="py-2.5 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                  <i class="fas ${icon} shrink-0"></i>
+                  <p class="text-sm font-medium truncate">${escapeHTML(d.name || d.fileName || 'Document')}</p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <a href="${escapeHTML(d.url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 transition-colors">View</a>
+                  <button type="button" data-doc-id="${escapeHTML(d.id)}" data-doc-name="${escapeHTML(d.name || d.fileName || 'Document')}" class="odm-del-doc p-1.5 rounded-lg text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors" title="Remove"><i class="fas fa-trash-alt"></i></button>
+                </div>
+              </div>
+            `;
+          }).join('')}
         </div>
 
-        <div class="flex justify-end mt-4">
-          <button type="button" id="odm-done" class="px-5 py-2 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black">Done</button>
+        <!-- Compact 1-step add attachment bar -->
+        <div class="pt-3 border-t border-gray-200 dark:border-gray-800 flex items-center gap-2">
+          <input type="text" id="odm-doc-label" placeholder="Label (optional)" class="flex-1 min-w-0 px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg text-xs bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <button type="button" id="odm-add-doc-btn" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black transition-colors">
+            <i class="fas fa-plus text-[10px]"></i> Add File
+          </button>
+          <input type="file" id="odm-doc-files" multiple accept="image/*,.pdf,.doc,.docx,.txt,.csv,.xls,.xlsx" class="hidden">
         </div>
       </div>
     `;
 
-    div.querySelector('#odm-close').onclick = () => div.remove();
-    div.querySelector('#odm-done').onclick = () => div.remove();
+    div.querySelector('#odm-close').onclick = closeModal;
 
     const receiptInput = div.querySelector('#odm-receipt-input');
     const replaceBtn = div.querySelector('#odm-replace-receipt-btn');
@@ -577,8 +594,8 @@ export function adminOrderDocsModal(eventId, orderId) {
       replaceBtn.onclick = async () => {
         if (hasReceipt) {
           const ok = await customConfirm('Replace the existing payment receipt with a new image?', {
-            title: 'Replace Payment Receipt',
-            confirmText: 'Choose New Image',
+            title: 'Replace Receipt',
+            confirmText: 'Choose Image',
             confirmTone: 'primary'
           });
           if (!ok) return;
@@ -603,14 +620,14 @@ export function adminOrderDocsModal(eventId, orderId) {
       btn.onclick = async () => {
         const docId = btn.dataset.docId;
         const docName = btn.dataset.docName;
-        if (!await customConfirm(`Remove document "${docName}" from this order?`)) return;
-        showLoading(true, 'Removing document...');
+        if (!await customConfirm(`Remove "${docName}" from this order?`)) return;
+        showLoading(true, 'Removing...');
         try {
           const res = await apiCall('ADMIN_DELETE_ORDER_DOCUMENT', { eventId, orderId, docId }, true);
           const o = State.ordersCache.find((x) => x.orderId === orderId);
           if (o) o.documents = res.documents || [];
           sortAndRenderAdminOrders(eventId);
-          showToast('Document removed', 'info');
+          showToast('File removed', 'info');
           renderModalBody();
         } finally {
           showLoading(false);
@@ -619,37 +636,20 @@ export function adminOrderDocsModal(eventId, orderId) {
     });
 
     const filesInput = div.querySelector('#odm-doc-files');
-    const filesLabel = div.querySelector('#odm-doc-file-label');
-    if (filesInput && filesLabel) {
-      filesInput.onchange = () => {
-        if (!filesInput.files || filesInput.files.length === 0) {
-          filesLabel.textContent = 'Choose Image(s) or Document(s) (JPG, PNG, PDF, DOC...)';
-        } else if (filesInput.files.length === 1) {
-          filesLabel.textContent = filesInput.files[0].name;
-        } else {
-          filesLabel.textContent = `${filesInput.files.length} files selected`;
-        }
-      };
-    }
-
-    const addForm = div.querySelector('#odm-add-doc-form');
-    if (addForm) {
-      addForm.onsubmit = async (ev) => {
-        ev.preventDefault();
-        const files = Array.from(filesInput?.files || []);
-        if (files.length === 0) {
-          customAlert('Please choose at least one image or document to add.');
-          return;
-        }
+    const addBtn = div.querySelector('#odm-add-doc-btn');
+    if (addBtn && filesInput) {
+      addBtn.onclick = () => filesInput.click();
+      filesInput.onchange = async () => {
+        const files = Array.from(filesInput.files || []);
+        if (files.length === 0) return;
         const customLabel = (div.querySelector('#odm-doc-label')?.value || '').trim();
         for (const f of files) {
           if (f.size > 10 * 1024 * 1024) {
-            customAlert(`"${f.name}" is larger than 10MB. Please choose a smaller file.`);
+            customAlert(`"${f.name}" exceeds the 10MB limit.`);
             return;
           }
         }
-
-        showLoading(true, `Uploading ${files.length} document${files.length > 1 ? 's' : ''}...`);
+        showLoading(true, `Uploading ${files.length} file${files.length > 1 ? 's' : ''}...`);
         try {
           for (let idx = 0; idx < files.length; idx++) {
             const file = files[idx];
@@ -680,10 +680,10 @@ export function adminOrderDocsModal(eventId, orderId) {
             if (o) o.documents = res.documents || [];
           }
           sortAndRenderAdminOrders(eventId);
-          showToast(`Added ${files.length} document${files.length > 1 ? 's' : ''}`, 'success');
+          showToast(`Added ${files.length} file${files.length > 1 ? 's' : ''}`, 'success');
           renderModalBody();
         } catch (err) {
-          customAlert(err.message || 'Failed to upload document.');
+          customAlert(err.message || 'Failed to upload file.');
         } finally {
           showLoading(false);
         }
