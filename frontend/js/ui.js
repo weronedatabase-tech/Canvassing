@@ -54,24 +54,85 @@ export function customAlert(msg) {
   });
 }
 
-export function customConfirm(msg) {
+export function customConfirm(msg, { title = 'Confirm Action', confirmText = 'Confirm', cancelText = 'Cancel', confirmTone = 'danger' } = {}) {
   return new Promise((resolve) => {
     const div = document.createElement('div');
-    div.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-black/60';
+    div.className = 'fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4';
+    const confirmCls = confirmTone === 'primary'
+      ? 'bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black'
+      : 'bg-red-600 hover:bg-red-700 text-white';
     div.innerHTML = `
-      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full mx-4 border border-gray-200 dark:border-gray-800">
-        <h3 class="text-lg font-bold mb-3">Confirm Action</h3>
-        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6 break-words"></p>
+      <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-3">${escapeHTML(title)}</h3>
+        <p class="text-sm text-gray-700 dark:text-gray-300 mb-6 break-words whitespace-pre-line"></p>
         <div class="flex justify-end gap-3">
-          <button class="flex-1 bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold" id="cc-cancel">Cancel</button>
-          <button class="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold" id="cc-ok">Confirm</button>
+          <button type="button" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="cc-cancel">${escapeHTML(cancelText)}</button>
+          <button type="button" class="flex-1 ${confirmCls} px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="cc-ok">${escapeHTML(confirmText)}</button>
         </div>
       </div>
     `;
     div.querySelector('p').textContent = String(msg ?? '');
     document.body.appendChild(div);
-    div.querySelector('#cc-cancel').onclick = () => { div.remove(); resolve(false); };
-    div.querySelector('#cc-ok').onclick = () => { div.remove(); resolve(true); };
+    const cleanup = (val) => {
+      document.removeEventListener('keydown', onKey);
+      div.remove();
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') cleanup(false);
+    };
+    document.addEventListener('keydown', onKey);
+    div.querySelector('#cc-cancel').onclick = () => cleanup(false);
+    div.querySelector('#cc-ok').onclick = () => cleanup(true);
+  });
+}
+
+export function customPrompt({
+  title = 'Enter Value',
+  message = '',
+  placeholder = '',
+  defaultValue = '',
+  inputType = 'text',
+  confirmText = 'Continue',
+  cancelText = 'Cancel'
+} = {}) {
+  return new Promise((resolve) => {
+    const div = document.createElement('div');
+    div.className = 'fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4';
+    div.innerHTML = `
+      <form class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white p-6 rounded-xl shadow-2xl max-w-sm w-full border border-gray-200 dark:border-gray-800">
+        <h3 class="text-lg font-bold mb-2">${escapeHTML(title)}</h3>
+        ${message ? `<p class="text-xs text-gray-600 dark:text-gray-400 mb-4 break-words">${escapeHTML(message)}</p>` : '<div class="mb-3"></div>'}
+        <input type="${escapeHTML(inputType)}" id="cp-input" placeholder="${escapeHTML(placeholder)}" class="w-full p-2.5 border border-gray-300 dark:border-gray-700 rounded-lg text-sm bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 mb-5" required>
+        <div class="flex justify-end gap-3">
+          <button type="button" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="cp-cancel">${escapeHTML(cancelText)}</button>
+          <button type="submit" class="flex-1 bg-gray-900 hover:bg-black text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black px-4 py-2 rounded-lg text-sm font-bold transition-colors" id="cp-ok">${escapeHTML(confirmText)}</button>
+        </div>
+      </form>
+    `;
+    document.body.appendChild(div);
+    const input = div.querySelector('#cp-input');
+    input.value = String(defaultValue || '');
+    const cleanup = (val) => {
+      document.removeEventListener('keydown', onKey);
+      div.remove();
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') cleanup(null);
+    };
+    document.addEventListener('keydown', onKey);
+    div.querySelector('#cp-cancel').onclick = () => cleanup(null);
+    div.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (!v) return;
+      cleanup(v);
+    };
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 30);
   });
 }
 

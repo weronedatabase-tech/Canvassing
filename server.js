@@ -688,6 +688,8 @@ app.post('/api/gas', async (req, res) => {
         action === 'ADMIN_DELETE_ORDER' ||
         action === 'ADMIN_EDIT_ORDER' ||
         action === 'ADMIN_UPDATE_RECEIPT' ||
+        action === 'ADMIN_ADD_ORDER_DOCUMENT' ||
+        action === 'ADMIN_DELETE_ORDER_DOCUMENT' ||
         action === 'ADMIN_UPDATE_ORDER_PAYMENT'
       ) {
         if (action === 'ADMIN_DELETE_ORDER' || action === 'CUSTOMER_CANCEL_ORDER') {
@@ -700,6 +702,10 @@ app.post('/api/gas', async (req, res) => {
         } else if (action === 'ADMIN_UPDATE_RECEIPT') {
           patchCachedOrder(payload.eventId, payload.orderId, (o) => { o.imageUrl = data.data?.imageUrl || 'No Image'; });
           broadcastDelta('delta:orders', { eventId: payload.eventId, kind: 'patch', orderId: payload.orderId, patch: { imageUrl: data.data?.imageUrl || 'No Image' } }, { adminOnly: true, excludeClientId: senderClientId });
+        } else if (action === 'ADMIN_ADD_ORDER_DOCUMENT' || action === 'ADMIN_DELETE_ORDER_DOCUMENT') {
+          const nextDocs = Array.isArray(data.data?.documents) ? data.data.documents : [];
+          patchCachedOrder(payload.eventId, payload.orderId, (o) => { o.documents = nextDocs; });
+          broadcastDelta('delta:orders', { eventId: payload.eventId, kind: 'patch', orderId: payload.orderId, patch: { documents: nextDocs } }, { adminOnly: true, excludeClientId: senderClientId });
         } else if (action === 'ADMIN_UPDATE_ORDER_PAYMENT') {
           patchCachedOrder(payload.eventId, payload.orderId, (o) => { o.paymentConfirmed = Boolean(payload.isConfirmed); });
           broadcastDelta('delta:orders', { eventId: payload.eventId, kind: 'patch', orderId: payload.orderId, patch: { paymentConfirmed: Boolean(payload.isConfirmed) } }, { adminOnly: true, excludeClientId: senderClientId });

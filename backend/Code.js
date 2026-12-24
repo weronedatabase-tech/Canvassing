@@ -277,6 +277,12 @@ function doPost(e) {
       case 'ADMIN_UPDATE_RECEIPT':
         data = adminUpdateReceipt(req.eventId, req.orderId, req.customerName, req.paymentProofBase64, req.mimeType, req.remove);
         break;
+      case 'ADMIN_ADD_ORDER_DOCUMENT':
+        data = adminAddOrderDocument(req.eventId, req.orderId, req.customerName, req.fileName, req.label, req.fileBase64, req.mimeType);
+        break;
+      case 'ADMIN_DELETE_ORDER_DOCUMENT':
+        data = adminDeleteOrderDocument(req.eventId, req.orderId, req.docId);
+        break;
       case 'ADMIN_EDIT_ORDER':
         data = editOrder(req.eventId, req.orderId, req.updatedData);
         break;
@@ -877,13 +883,13 @@ function getSheetIdForEvent(eventId) {
 }
 
 function _ensureOrderSheetHeaders(sheet) {
-  var lastCol = Math.max(sheet.getLastColumn(), 15);
+  var lastCol = Math.max(sheet.getLastColumn(), 16);
   var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   var changed = false;
   var defaults = [
     "Order ID", "Date", "Item Name", "Price", "Qty", "Total",
     "Customer Name", "Contact", "Email", "Image URL", "Status",
-    "Customer Type", "Relation Name", "Payment Confirmed", "Remarks"
+    "Customer Type", "Relation Name", "Payment Confirmed", "Remarks", "Documents"
   ];
   for (var i = 0; i < defaults.length; i++) {
     if (!headerRow[i] || String(headerRow[i]).trim() === "") {
@@ -1112,8 +1118,22 @@ function _getOrderColMap(headerRow) {
     typeCol: findCol(/customer\s*type|custtype/i, 11),
     relCol: findCol(/relation/i, 12),
     payCol: findCol(/payment.*confirm|paid/i, 13),
-    remarksCol: findCol(/remark|notes?/i, 14)
+    remarksCol: findCol(/remark|notes?/i, 14),
+    docsCol: findCol(/document|attachment|files/i, 15)
   };
+}
+
+function _parseOrderDocuments(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  var str = String(raw).trim();
+  if (!str) return [];
+  try {
+    var parsed = JSON.parse(str);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
 }
 
 function _sendOrderEmail(email, orderId, customerName, cart, totalAmount, store, emailType) {
@@ -1301,70 +1321,53 @@ function getOrders(eventId) {
   if (lastRow < 2) return [];
 
   var headerRow = _ensureOrderSheetHeaders(sheet);
-  var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 15);
-
-  var findCol = function (regex, fallback) {
-    var idx = headerRow.findIndex(function (h) { return regex.test(String(h).trim()); });
-    return idx >= 0 ? idx : fallback;
-  };
-
-  var idCol = findCol(/order\s*id/i, 0);
-  var dateCol = findCol(/^date/i, 1);
-  var itemCol = findCol(/item\s*name|^item$/i, 2);
-  var priceCol = findCol(/price|unit\s*price/i, 3);
-  var qtyCol = findCol(/qty|quantity/i, 4);
-  var totalCol = findCol(/^total|subtotal/i, 5);
-  var custCol = findCol(/customer\s*name|^customer$/i, 6);
-  var contactCol = findCol(/contact|phone|mobile/i, 7);
-  var emailCol = findCol(/email/i, 8);
-  var imgCol = findCol(/image|receipt|proof/i, 9);
-  var statusCol = findCol(/status/i, 10);
-  var typeCol = findCol(/customer\s*type|custtype/i, 11);
-  var relCol = findCol(/relation/i, 12);
-  var payCol = findCol(/payment.*confirm|paid/i, 13);
-  var remarksCol = findCol(/remark|notes?/i, 14);
+  var cols = _getOrderColMap(headerRow);
+  var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 16);
 
   var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
   var orders = {};
 
   data.forEach(function (row) {
-    var id = row[idCol];
+    var id = row[cols.idCol];
     if (!id || String(id).trim() === "" || String(id).trim().toLowerCase() === "order id") return;
     var cleanId = String(id).trim();
 
-    var isPaid = row[payCol] === true || String(row[payCol]).toLowerCase() === 'true' || String(row[payCol]).toLowerCase() === 'yes';
-    var remarkVal = (row[remarksCol] !== undefined && row[remarksCol] !== null) ? String(row[remarksCol]).trim() : "";
+    var isPaid = row[cols.payCol] === true || String(row[cols.payCol]).toLowerCase() === 'true' || String(row[cols.payCol]).toLowerCase() === 'yes';
+    var remarkVal = (row[cols.remarksCol] !== undefined && row[cols.remarksCol] !== null) ? String(row[cols.remarksCol]).trim() : "";
+    var docsVal = _parseOrderDocuments(row[cols.docsCol]);
 
     if (!orders[cleanId]) {
       orders[cleanId] = {
         orderId: cleanId,
-        date: row[dateCol],
-        customer: row[custCol] || "",
-        contact: row[contactCol] ? String(row[contactCol]).replace(/^'/, '') : "",
-        email: row[emailCol] || "",
-        imageUrl: row[imgCol] || "No Image",
-        status: row[statusCol] || "Pending",
-        custType: row[typeCol] || "",
-        custRelationName: row[relCol] || "",
+        date: row[cols.dateCol],
+        customer: row[cols.custCol] || "",
+        contact: row[cols.contactCol] ? String(row[cols.contactCol]).replace(/^'/, '') : "",
+        email: row[cols.emailCol] || "",
+        imageUrl: row[cols.imgCol] || "No Image",
+        status: row[cols.statusCol] || "Pending",
+        custType: row[cols.typeCol] || "",
+        custRelationName: row[cols.relCol] || "",
         paymentConfirmed: isPaid,
         remarks: remarkVal,
+        documents: docsVal,
         items: [],
         total: 0
       };
     } else {
-      if (row[custCol] && !orders[cleanId].customer) orders[cleanId].customer = row[custCol];
-      if (row[contactCol] && !orders[cleanId].contact) orders[cleanId].contact = String(row[contactCol]).replace(/^'/, '');
-      if (row[emailCol] && !orders[cleanId].email) orders[cleanId].email = row[emailCol];
-      if (row[statusCol] && orders[cleanId].status === "Pending") orders[cleanId].status = row[statusCol];
+      if (row[cols.custCol] && !orders[cleanId].customer) orders[cleanId].customer = row[cols.custCol];
+      if (row[cols.contactCol] && !orders[cleanId].contact) orders[cleanId].contact = String(row[cols.contactCol]).replace(/^'/, '');
+      if (row[cols.emailCol] && !orders[cleanId].email) orders[cleanId].email = row[cols.emailCol];
+      if (row[cols.statusCol] && orders[cleanId].status === "Pending") orders[cleanId].status = row[cols.statusCol];
       if (isPaid && !orders[cleanId].paymentConfirmed) orders[cleanId].paymentConfirmed = true;
       if (remarkVal && !orders[cleanId].remarks) orders[cleanId].remarks = remarkVal;
+      if (docsVal.length > 0 && orders[cleanId].documents.length === 0) orders[cleanId].documents = docsVal;
     }
 
-    var priceVal = parseFloat(row[priceCol]) || 0;
-    var qtyVal = parseInt(row[qtyCol], 10) || 0;
-    var itemTotal = parseFloat(row[totalCol]) || (priceVal * qtyVal) || 0;
-    if (row[itemCol] || qtyVal > 0) {
-      orders[cleanId].items.push({ name: row[itemCol] || "Item", price: priceVal, qty: qtyVal, total: itemTotal });
+    var priceVal = parseFloat(row[cols.priceCol]) || 0;
+    var qtyVal = parseInt(row[cols.qtyCol], 10) || 0;
+    var itemTotal = parseFloat(row[cols.totalCol]) || (priceVal * qtyVal) || 0;
+    if (row[cols.itemCol] || qtyVal > 0) {
+      orders[cleanId].items.push({ name: row[cols.itemCol] || "Item", price: priceVal, qty: qtyVal, total: itemTotal });
       orders[cleanId].total += itemTotal;
     }
   });
@@ -1581,8 +1584,8 @@ function editOrder(eventId, orderId, updatedData) {
     var lastRow = sheet.getLastRow();
     if (lastRow < 2) throw new Error("No orders found.");
 
-    _ensureOrderSheetHeaders(sheet);
-    var lastCol = Math.max(sheet.getLastColumn(), 15);
+    var headerRow = _ensureOrderSheetHeaders(sheet);
+    var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 16);
     var ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues().flat();
 
     var existingRowIndices = [];
@@ -1593,7 +1596,7 @@ function editOrder(eventId, orderId, updatedData) {
     }
     if (existingRowIndices.length === 0) throw new Error("Order ID not found.");
 
-    // Preserve ALL 15 columns including Payment Confirmed (col 14) and Remarks (col 15)
+    // Preserve ALL 16 columns including Payment Confirmed (col 14), Remarks (col 15), and Documents (col 16)
     var firstRowData = sheet.getRange(existingRowIndices[0], 1, 1, lastCol).getValues()[0];
     var date = firstRowData[1];
     var email = updatedData.email !== undefined ? updatedData.email : firstRowData[8];
@@ -1601,6 +1604,7 @@ function editOrder(eventId, orderId, updatedData) {
     var status = firstRowData[10];
     var paymentConfirmed = firstRowData[13] === true || String(firstRowData[13]).toLowerCase() === 'true';
     var remarks = firstRowData[14] !== undefined && firstRowData[14] !== null ? String(firstRowData[14]) : "";
+    var docsJson = firstRowData[15] !== undefined && firstRowData[15] !== null ? String(firstRowData[15]) : "";
 
     var items = (updatedData.items || []).filter(function (item) { return Number(item.qty) > 0; });
     if (items.length === 0) throw new Error("Order must contain at least one item.");
@@ -1612,15 +1616,15 @@ function editOrder(eventId, orderId, updatedData) {
         orderId, date, item.name, Number(item.price), parseInt(item.qty, 10), Number(item.total),
         updatedData.customer, "'" + updatedData.contact, email, imageUrl, status,
         updatedData.custType || "", updatedData.custRelationName || "",
-        paymentConfirmed, remarks
+        paymentConfirmed, remarks, docsJson
       ];
 
       if (i < existingRowIndices.length) {
-        sheet.getRange(existingRowIndices[i], 1, 1, 15).setValues([rowValues]);
+        sheet.getRange(existingRowIndices[i], 1, 1, 16).setValues([rowValues]);
       } else {
         var insertAt = existingRowIndices[existingRowIndices.length - 1] + (i - existingRowIndices.length) + 1;
         sheet.insertRowAfter(insertAt - 1);
-        sheet.getRange(insertAt, 1, 1, 15).setValues([rowValues]);
+        sheet.getRange(insertAt, 1, 1, 16).setValues([rowValues]);
       }
     }
 
@@ -1804,6 +1808,127 @@ function adminUpdateReceipt(eventId, orderId, customerName, paymentProofBase64, 
 
   _batchUpdateOrderColumn(eventId, orderId, /image|receipt|proof/i, 10, "Image URL", imageUrl);
   return { success: true, imageUrl: imageUrl };
+}
+
+function _getOrCreateOrderDocsFolder(eventId) {
+  var parentFolder = DriveApp.getFolderById(eventId);
+  var folders = parentFolder.getFoldersByName("Order Documents");
+  if (folders.hasNext()) return folders.next();
+  return parentFolder.createFolder("Order Documents");
+}
+
+function adminAddOrderDocument(eventId, orderId, customerName, fileName, label, fileBase64, mimeType) {
+  if (!fileBase64) throw new Error("No document file provided.");
+  var config = getMasterConfig(false);
+  var store = config.stores.find(function (s) { return s.id === eventId; });
+  if (!store) throw new Error("Store not found");
+
+  var cleanOrderId = String(orderId || "").trim();
+  var shortRef = cleanOrderId.split("_")[0] || cleanOrderId;
+  var origName = String(fileName || "Document").trim() || "Document";
+  var displayLabel = String(label || "").trim() || origName;
+  var extMatch = origName.match(/(\.[a-zA-Z0-9]{1,8})$/);
+  var ext = extMatch ? extMatch[1] : (mimeType === 'application/pdf' ? '.pdf' : (mimeType === 'image/png' ? '.png' : '.jpg'));
+  var safeStem = displayLabel.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 48).trim() || "Doc";
+  var driveFileName = shortRef + "_" + safeStem + "_" + Date.now() + (safeStem.toLowerCase().endsWith(ext.toLowerCase()) ? "" : ext);
+
+  // Upload to Drive outside lock
+  var docsFolder = _getOrCreateOrderDocsFolder(eventId);
+  var base64Data = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+  var blob = Utilities.newBlob(
+    Utilities.base64Decode(base64Data),
+    mimeType || 'application/octet-stream',
+    driveFileName
+  );
+  var file = docsFolder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  var newDoc = {
+    id: file.getId(),
+    name: displayLabel,
+    fileName: origName,
+    url: file.getUrl(),
+    mimeType: mimeType || 'application/octet-stream',
+    uploadedAt: new Date().toISOString()
+  };
+
+  var updatedDocs = [];
+  _withScriptLock(function () {
+    var sheetId = getSheetIdForEvent(eventId);
+    var ss = SpreadsheetApp.openById(sheetId);
+    var sheet = ss.getSheets()[0];
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) throw new Error("No orders found.");
+
+    var headerRow = _ensureOrderSheetHeaders(sheet);
+    var cols = _getOrderColMap(headerRow);
+    var numRows = lastRow - 1;
+    var ids = sheet.getRange(2, cols.idCol + 1, numRows, 1).getValues();
+    var docsRange = sheet.getRange(2, cols.docsCol + 1, numRows, 1);
+    var docsVals = docsRange.getValues();
+
+    var found = false;
+    var existingDocs = null;
+    for (var i = 0; i < numRows; i++) {
+      if (String(ids[i][0] || "").trim() === cleanOrderId) {
+        if (existingDocs === null) {
+          existingDocs = _parseOrderDocuments(docsVals[i][0]);
+          existingDocs.push(newDoc);
+        }
+        docsVals[i][0] = JSON.stringify(existingDocs);
+        found = true;
+      }
+    }
+    if (!found) throw new Error("Order ID not found.");
+
+    docsRange.setValues(docsVals);
+    SpreadsheetApp.flush();
+    updatedDocs = existingDocs || [newDoc];
+  });
+
+  return { success: true, added: newDoc, documents: updatedDocs };
+}
+
+function adminDeleteOrderDocument(eventId, orderId, docId) {
+  var cleanOrderId = String(orderId || "").trim();
+  var cleanDocId = String(docId || "").trim();
+  if (!cleanDocId) throw new Error("Document ID is required.");
+
+  var updatedDocs = [];
+  _withScriptLock(function () {
+    var sheetId = getSheetIdForEvent(eventId);
+    var ss = SpreadsheetApp.openById(sheetId);
+    var sheet = ss.getSheets()[0];
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) throw new Error("No orders found.");
+
+    var headerRow = _ensureOrderSheetHeaders(sheet);
+    var cols = _getOrderColMap(headerRow);
+    var numRows = lastRow - 1;
+    var ids = sheet.getRange(2, cols.idCol + 1, numRows, 1).getValues();
+    var docsRange = sheet.getRange(2, cols.docsCol + 1, numRows, 1);
+    var docsVals = docsRange.getValues();
+
+    var found = false;
+    var filtered = null;
+    for (var i = 0; i < numRows; i++) {
+      if (String(ids[i][0] || "").trim() === cleanOrderId) {
+        if (filtered === null) {
+          filtered = _parseOrderDocuments(docsVals[i][0]).filter(function (d) { return String(d.id) !== cleanDocId; });
+        }
+        docsVals[i][0] = filtered.length > 0 ? JSON.stringify(filtered) : "";
+        found = true;
+      }
+    }
+    if (!found) throw new Error("Order ID not found.");
+
+    docsRange.setValues(docsVals);
+    SpreadsheetApp.flush();
+    updatedDocs = filtered || [];
+  });
+
+  try { DriveApp.getFileById(cleanDocId).setTrashed(true); } catch (e) {}
+  return { success: true, documents: updatedDocs };
 }
 
 function exportVendorOrder(eventId, eventName, itemStats) {

@@ -304,25 +304,55 @@
       document.getElementById('ep-cancel')?.click();
       await sleep(400);
 
-      // Step 9: Orders Tab -> Confirm Payment & Send Payment Received Email
-      updateHud(9, totalSteps, 'Confirming Payment & Sending Payment Received Email', 'Toggling PAYMENT on Demo Reviewer order and sending the multipart Payment Received email via GAS.');
+      // Step 9: Orders Tab -> Receipt/Docs Manager (Add Document) & Confirm Payment
+      updateHud(9, totalSteps, 'Receipt / Docs Manager & Payment Confirmation', 'Opening new Receipt / Docs modal to attach a communication screenshot, then confirming payment (zero native popups).');
       const ordersTab = document.getElementById('tab-orders');
       highlightEl(ordersTab);
       ordersTab.click();
-      await sleep(900);
+      await sleep(800);
       const demoCard = Array.from(document.querySelectorAll('.order-card')).find((el) => el.textContent.includes('Demo Reviewer'));
       if (demoCard) {
-        const payCb = demoCard.querySelector('.payment-cb');
+        const docsBtn = demoCard.querySelector('.manage-docs-btn');
+        if (docsBtn) {
+          highlightEl(docsBtn);
+          await sleep(500);
+          docsBtn.click();
+          await waitFor('#orderDocsModal');
+          await sleep(700);
+          const labelInput = document.getElementById('odm-doc-label');
+          if (labelInput) await typeValue(labelInput, 'WhatsApp Pickup Confirmation');
+          const docFileInput = document.getElementById('odm-doc-files');
+          if (docFileInput && typeof DataTransfer !== 'undefined') {
+            const dt = new DataTransfer();
+            const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+            dt.items.add(new File([bytes], 'whatsapp_chat.png', { type: 'image/png' }));
+            docFileInput.files = dt.files;
+            docFileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          const addDocBtn = document.getElementById('odm-add-doc-btn');
+          if (addDocBtn) {
+            highlightEl(addDocBtn);
+            await sleep(450);
+            addDocBtn.click();
+            await waitNotLoading();
+            await sleep(1000);
+          }
+          document.getElementById('odm-done')?.click();
+          await sleep(600);
+        }
+
+        const refreshedCard = Array.from(document.querySelectorAll('.order-card')).find((el) => el.textContent.includes('Demo Reviewer'));
+        const payCb = refreshedCard?.querySelector('.payment-cb');
         if (payCb && !payCb.checked) {
-          highlightEl(demoCard.querySelector('.payment-badge'));
+          highlightEl(refreshedCard.querySelector('.payment-badge'));
           await sleep(500);
           payCb.click();
           const sendBtn = await waitFor('#pc-send');
           highlightEl(sendBtn);
-          await sleep(600);
+          await sleep(500);
           sendBtn.click();
           await waitNotLoading();
-          await sleep(1200);
+          await sleep(1100);
         }
       }
 

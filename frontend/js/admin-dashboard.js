@@ -1,7 +1,7 @@
 import { State, saveState, escapeHTML, compressImage } from './state.js';
 import { apiCall, loadMasterConfig, adminLoginRequest } from './api.js';
 import { loadQuill } from './lib-loader.js';
-import { customAlert, showLoading, showToast } from './ui.js';
+import { customAlert, customPrompt, showLoading, showToast } from './ui.js';
 import { LiveSync } from './live-sync.js';
 import { renderProductsPanelHtml, initProductsSortable } from './admin-products.js';
 import { renderOrdersPanelHtml, renderAdminSummary, filterAdminOrders } from './admin-orders.js';
@@ -230,7 +230,12 @@ export async function promptDeleteEvent(eventId, eventName) {
 }
 
 export async function createNewStorePrompt() {
-  const name = prompt('Enter new store name:');
+  const name = await customPrompt({
+    title: 'Create New Fundraiser',
+    message: 'Enter a name for the new fundraising store. A Google Drive folder and Orders sheet will be created automatically.',
+    placeholder: 'e.g. Mid-Autumn Festival 2027',
+    confirmText: 'Create Store'
+  });
   if (name && name.trim()) {
     await apiCall('ADMIN_CREATE_STORE', { name: name.trim() });
     renderAdminDashboard(document.getElementById('app-container'), true);
@@ -238,7 +243,14 @@ export async function createNewStorePrompt() {
 }
 
 export async function adminSendTestEmailPrompt() {
-  const toEmail = prompt('Enter recipient email address to send a GAS test email:', State.senderEmail || '');
+  const toEmail = await customPrompt({
+    title: 'Send GAS Test Email',
+    message: 'Enter a recipient email address to test Google Apps Script email delivery and inbox placement.',
+    placeholder: 'name@example.com',
+    defaultValue: State.senderEmail || '',
+    inputType: 'email',
+    confirmText: 'Send Test Email'
+  });
   if (!toEmail || !toEmail.trim()) return;
   try {
     const res = await apiCall('ADMIN_TEST_EMAIL', { toEmail: toEmail.trim() });

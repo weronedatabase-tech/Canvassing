@@ -177,20 +177,33 @@ const LOCAL_DEV_SNIPPET = `
   var btn = document.getElementById('canvassingLocalResetBtn');
   if (btn) {
     btn.addEventListener('click', function() {
-      if (!confirm('Reset all local Google Drive folders, Sheets, and simulated emails back to clean seed data?')) return;
-      btn.disabled = true;
-      btn.textContent = 'Resetting...';
-      fetch('/__local/reset-drive', { method: 'POST' })
-        .then(function(r) { return r.json(); })
-        .then(function() {
-          try {
-            localStorage.removeItem('pendingOrders');
-            localStorage.removeItem('canvassingCart');
-            sessionStorage.removeItem('currentOrderRef');
-          } catch(e) {}
-          window.location.href = '/';
-        })
-        .catch(function() { btn.disabled = false; btn.textContent = 'Reset'; });
+      var overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,sans-serif;';
+      overlay.innerHTML = '<div style="background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:14px;padding:20px;max-width:360px;width:100%;box-shadow:0 20px 40px rgba(0,0,0,0.5);">' +
+        '<div style="font-size:15px;font-weight:800;margin-bottom:8px;">Reset Local Simulator Data?</div>' +
+        '<div style="font-size:13px;color:#cbd5e1;margin-bottom:18px;line-height:1.45;">All local Google Drive folders, Sheets, and simulated emails will be reset back to clean seed data.</div>' +
+        '<div style="display:flex;gap:8px;">' +
+        '<button type="button" id="lrm-cancel" style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-weight:700;font-size:12px;cursor:pointer;">Cancel</button>' +
+        '<button type="button" id="lrm-confirm" style="flex:1;padding:8px 12px;border-radius:8px;border:none;background:#dc2626;color:#ffffff;font-weight:700;font-size:12px;cursor:pointer;">Reset Data</button>' +
+        '</div></div>';
+      document.body.appendChild(overlay);
+      overlay.querySelector('#lrm-cancel').onclick = function() { overlay.remove(); };
+      overlay.querySelector('#lrm-confirm').onclick = function() {
+        overlay.remove();
+        btn.disabled = true;
+        btn.textContent = 'Resetting...';
+        fetch('/__local/reset-drive', { method: 'POST' })
+          .then(function(r) { return r.json(); })
+          .then(function() {
+            try {
+              localStorage.removeItem('pendingOrders');
+              localStorage.removeItem('canvassingCart');
+              sessionStorage.removeItem('currentOrderRef');
+            } catch(e) {}
+            window.location.href = '/';
+          })
+          .catch(function() { btn.disabled = false; btn.textContent = 'Reset'; });
+      };
     });
   }
   if (typeof EventSource !== 'undefined') {
@@ -374,10 +387,23 @@ function renderLocalDriveShell(title, bodyHtml) {
 <main>${bodyHtml}</main>
 <script>
 function resetDrive() {
-  if (!confirm('Reset all local Drive folders, Sheets, and simulated emails back to clean seed data?')) return;
-  fetch('/__local/reset-drive', { method: 'POST' })
-    .then(r => r.json())
-    .then(() => location.href = '/local-drive');
+  var overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;';
+  overlay.innerHTML = '<div style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:14px;padding:20px;max-width:360px;width:100%;box-shadow:0 20px 40px rgba(0,0,0,0.5);">' +
+    '<div style="font-size:15px;font-weight:800;margin-bottom:8px;">Reset Local Seed Data?</div>' +
+    '<div style="font-size:13px;color:#cbd5e1;margin-bottom:18px;line-height:1.45;">Reset all local Drive folders, Sheets, and simulated emails back to clean seed data?</div>' +
+    '<div style="display:flex;gap:8px;">' +
+    '<button type="button" id="dr-cancel" class="btn" style="flex:1;justify-content:center;">Cancel</button>' +
+    '<button type="button" id="dr-ok" class="btn btn-danger" style="flex:1;justify-content:center;">Reset Data</button>' +
+    '</div></div>';
+  document.body.appendChild(overlay);
+  overlay.querySelector('#dr-cancel').onclick = function() { overlay.remove(); };
+  overlay.querySelector('#dr-ok').onclick = function() {
+    overlay.remove();
+    fetch('/__local/reset-drive', { method: 'POST' })
+      .then(function(r) { return r.json(); })
+      .then(function() { location.href = '/local-drive'; });
+  };
 }
 </script>
 </body>
