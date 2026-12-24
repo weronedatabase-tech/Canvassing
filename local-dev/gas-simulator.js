@@ -199,7 +199,9 @@ export class LocalGasSimulator {
     };
 
     const Session = {
-      getScriptTimeZone: () => 'Asia/Singapore'
+      getScriptTimeZone: () => 'Asia/Singapore',
+      getEffectiveUser: () => ({ getEmail: () => 'werone.database@gmail.com' }),
+      getActiveUser: () => ({ getEmail: () => 'werone.database@gmail.com' })
     };
 
     const MimeType = {

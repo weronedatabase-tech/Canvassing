@@ -496,7 +496,10 @@ export class LocalDriveStore {
       id: makeId('mail'),
       timestamp: new Date().toISOString(),
       to: mailObj.to || '',
+      fromName: mailObj.name || '',
+      replyTo: mailObj.replyTo || '',
       subject: mailObj.subject || '(No Subject)',
+      textBody: mailObj.body || '',
       htmlBody: mailObj.htmlBody || mailObj.body || ''
     });
     if (list.length > 200) list.length = 200;

@@ -188,13 +188,15 @@ function doPost(e) {
         })).setMimeType(ContentService.MimeType.JSON);
       }
       var issued = _issueAdminToken();
-      var quota = 0;
-      try { quota = MailApp.getRemainingDailyQuota(); } catch (qe) {}
+      var mailDiag = _getEmailDiagnostics();
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         token: issued.token,
         expiresAt: issued.expiresAt,
-        emailQuota: quota
+        emailQuota: mailDiag.authorized ? mailDiag.remainingDailyQuota : null,
+        emailAuthorized: mailDiag.authorized,
+        emailError: mailDiag.error || null,
+        senderEmail: mailDiag.senderEmail || ""
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -231,7 +233,10 @@ function doPost(e) {
         data = getStoreProducts(req.eventId, Boolean(req.forceRefresh));
         break;
       case 'ADMIN_GET_QUOTA':
-        data = { remainingDailyQuota: MailApp.getRemainingDailyQuota() };
+        data = _getEmailDiagnostics();
+        break;
+      case 'ADMIN_TEST_EMAIL':
+        data = sendTestEmail(req.toEmail, req.eventId);
         break;
       case 'ADMIN_SAVE_STORE':
         data = saveStoreConfig(req.payload);
@@ -1025,75 +1030,267 @@ function submitOrder(eventId, data) {
     SpreadsheetApp.flush();
   }, 15000);
 
+  var emailStatus = "Not Sent";
+  var cleanEmail = _sanitizeEmail(data.email);
+  if (data.paymentProofBase64 && cleanEmail) {
+    emailStatus = _sendOrderEmail(cleanEmail, orderId, data.customerName, validatedCart, serverTotal, store, 'PROCESSING');
+  }
+
   return {
     orderId: orderId,
     orderToken: orderToken,
     totalAmount: serverTotal,
     items: validatedCart,
-    emailStatus: "Not Sent"
+    emailStatus: emailStatus
+  };
+}
+
+function _sanitizeEmail(raw) {
+  var s = String(raw || "").trim();
+  if (!s || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return "";
+  return s;
+}
+
+function _escapeEmailHtml(str) {
+  return String(str === null || str === undefined ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function _getSenderEmailSafe() {
+  try {
+    var eff = Session.getEffectiveUser().getEmail();
+    if (eff) return String(eff).trim();
+  } catch (e) {}
+  try {
+    var act = Session.getActiveUser().getEmail();
+    if (act) return String(act).trim();
+  } catch (e) {}
+  return "";
+}
+
+function _getEmailDiagnostics() {
+  var senderEmail = _getSenderEmailSafe();
+  try {
+    var remaining = MailApp.getRemainingDailyQuota();
+    return {
+      authorized: true,
+      remainingDailyQuota: remaining,
+      senderEmail: senderEmail,
+      error: null
+    };
+  } catch (e) {
+    return {
+      authorized: false,
+      remainingDailyQuota: null,
+      senderEmail: senderEmail,
+      error: e && e.message ? e.message : String(e)
+    };
+  }
+}
+
+function _getOrderColMap(headerRow) {
+  var findCol = function (regex, fallback) {
+    var idx = headerRow.findIndex(function (h) { return regex.test(String(h).trim()); });
+    return idx >= 0 ? idx : fallback;
+  };
+  return {
+    idCol: findCol(/order\s*id/i, 0),
+    dateCol: findCol(/^date/i, 1),
+    itemCol: findCol(/item\s*name|^item$/i, 2),
+    priceCol: findCol(/price|unit\s*price/i, 3),
+    qtyCol: findCol(/qty|quantity/i, 4),
+    totalCol: findCol(/^total|subtotal/i, 5),
+    custCol: findCol(/customer\s*name|^customer$/i, 6),
+    contactCol: findCol(/contact|phone|mobile/i, 7),
+    emailCol: findCol(/email/i, 8),
+    imgCol: findCol(/image|receipt|proof/i, 9),
+    statusCol: findCol(/status/i, 10),
+    typeCol: findCol(/customer\s*type|custtype/i, 11),
+    relCol: findCol(/relation/i, 12),
+    payCol: findCol(/payment.*confirm|paid/i, 13),
+    remarksCol: findCol(/remark|notes?/i, 14)
   };
 }
 
 function _sendOrderEmail(email, orderId, customerName, cart, totalAmount, store, emailType) {
   emailType = emailType || 'PROCESSING';
+  var recipient = _sanitizeEmail(email);
+  if (!recipient) {
+    return "Not Sent: Invalid or missing recipient email";
+  }
+
   try {
-    var itemListHtml = cart.map(function (i) {
+    var quota = MailApp.getRemainingDailyQuota();
+    if (quota <= 0) {
+      return "Failed: Daily Google Apps Script email quota exhausted (0 remaining).";
+    }
+
+    var safeStoreName = (store && store.name) ? String(store.name).trim() : "Fundraising Hub";
+    var safeCustomer = String(customerName || "Supporter").trim() || "Supporter";
+    var shortRef = String(orderId || "").split("_")[0] || String(orderId || "");
+    var tz = Session.getScriptTimeZone() || "Asia/Singapore";
+    var sentAtStr = Utilities.formatDate(new Date(), tz, "dd MMM yyyy, HH:mm") + " (SGT)";
+    var formattedTotal = Number(totalAmount || 0).toFixed(2);
+    var supportWa = (store && store.supportWhatsApp) ? String(store.supportWhatsApp).trim() : "";
+    var senderEmail = _getSenderEmailSafe();
+
+    var titleText = "Order Confirmation";
+    var subjectText = "Order Confirmation #" + shortRef + " - " + safeStoreName;
+    var preheaderText = "We have received your order #" + shortRef + " ($" + formattedTotal + ") for " + safeStoreName + ".";
+    var introPlain = (store && store.emailProcessing && String(store.emailProcessing).trim())
+      ? String(store.emailProcessing).trim()
+      : "Hi " + safeCustomer + ",\n\nThank you for supporting " + safeStoreName + ". We have received your order and payment details, and our volunteer team is currently reviewing them.";
+
+    if (emailType === 'CONFIRMED') {
+      titleText = "Payment Received";
+      subjectText = "Payment Received #" + shortRef + " - " + safeStoreName;
+      preheaderText = "Your payment of $" + formattedTotal + " for order #" + shortRef + " has been confirmed.";
+      introPlain = (store && store.emailConfirmed && String(store.emailConfirmed).trim())
+        ? String(store.emailConfirmed).trim()
+        : "Hi " + safeCustomer + ",\n\nThank you for your generous support! Your payment of $" + formattedTotal + " for " + safeStoreName + " has been confirmed.";
+    } else if (emailType === 'UPDATE') {
+      titleText = "Updated Order Summary";
+      subjectText = "Updated Order #" + shortRef + " - " + safeStoreName;
+      preheaderText = "Your order #" + shortRef + " for " + safeStoreName + " has been updated.";
+      introPlain = "Hi " + safeCustomer + ",\n\nYour order details for " + safeStoreName + " have been updated. Please review your latest order summary below.";
+    }
+
+    var footerPlain = (store && store.emailFooter && String(store.emailFooter).trim())
+      ? String(store.emailFooter).trim()
+      : "Thank you for supporting " + safeStoreName + ".";
+
+    var contactLinePlain = "Need help with your order?";
+    if (supportWa) contactLinePlain += " WhatsApp us at " + supportWa + (senderEmail ? " or reply directly to this email." : ".");
+    else contactLinePlain += " Simply reply directly to this email.";
+
+    // Complete matching plain-text body (multipart/alternative reduces junk/spam filtering)
+    var itemsPlain = (cart || []).map(function (i) {
+      var p = Number(i.price || 0);
+      var q = Number(i.qty || 0);
+      return "- " + i.name + " ($" + p.toFixed(2) + " x " + q + ") = $" + (p * q).toFixed(2);
+    }).join("\n");
+
+    var plainBody = [
+      titleText + " - " + safeStoreName,
+      "Order Reference: " + orderId,
+      "Date: " + sentAtStr,
+      "",
+      introPlain,
+      "",
+      "Order Summary:",
+      itemsPlain,
+      "----------------------------------------",
+      "Total: $" + formattedTotal,
+      "",
+      footerPlain,
+      "",
+      contactLinePlain
+    ].join("\n");
+
+    // Clean, standards-compliant HTML body matching plain-text content
+    var itemRowsHtml = (cart || []).map(function (i) {
+      var p = Number(i.price || 0);
+      var q = Number(i.qty || 0);
       return '<tr>' +
-        '<td style="padding: 5px; border-bottom: 1px solid #eee;">' + i.name + '</td>' +
-        '<td style="padding: 5px; border-bottom: 1px solid #eee;">$' + Number(i.price).toFixed(2) + '</td>' +
-        '<td style="padding: 5px; border-bottom: 1px solid #eee;">x' + i.qty + '</td>' +
-        '<td style="padding: 5px; border-bottom: 1px solid #eee;">$' + (Number(i.price) * Number(i.qty)).toFixed(2) + '</td>' +
+        '<td style="padding:10px 8px;border-bottom:1px solid #e5e7eb;color:#111827;font-size:14px;">' + _escapeEmailHtml(i.name) + '</td>' +
+        '<td style="padding:10px 8px;border-bottom:1px solid #e5e7eb;color:#374151;font-size:14px;text-align:right;">$' + p.toFixed(2) + '</td>' +
+        '<td style="padding:10px 8px;border-bottom:1px solid #e5e7eb;color:#374151;font-size:14px;text-align:center;">' + q + '</td>' +
+        '<td style="padding:10px 8px;border-bottom:1px solid #e5e7eb;color:#111827;font-size:14px;font-weight:600;text-align:right;">$' + (p * q).toFixed(2) + '</td>' +
         '</tr>';
     }).join('');
 
-    var titleText = "Order Processing";
-    var customIntro = store.emailProcessing
-      ? store.emailProcessing.replace(/\n/g, '<br>')
-      : "Hi " + customerName + ",<br>Thank you for your support. Your order and payment are being processed. If you experience any trouble with placing your order / making payment, please contact us.";
-
-    if (emailType === 'CONFIRMED') {
-      titleText = "Payment Confirmed";
-      customIntro = store.emailConfirmed
-        ? store.emailConfirmed.replace(/\n/g, '<br>')
-        : "Hi " + customerName + ",<br>Payment has been confirmed. Thank you for your support!";
-    } else if (emailType === 'UPDATE') {
-      titleText = "Updated Order";
-      customIntro = "Hi " + customerName + ",<br>Your order has been updated.";
-    }
-
-    var customFooter = store.emailFooter ? store.emailFooter.replace(/\n/g, '<br>') : "Thank you.";
+    var introHtml = _escapeEmailHtml(introPlain).replace(/\n/g, '<br>');
+    var footerHtml = _escapeEmailHtml(footerPlain).replace(/\n/g, '<br>');
+    var accentColor = emailType === 'CONFIRMED' ? '#059669' : '#1d4ed8';
 
     var htmlBody =
-      '<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #333;">' +
-        '<h2 style="color: #2563eb; margin-bottom: 5px;">' + titleText + '</h2>' +
-        '<p style="margin-top: 0; font-weight: bold; font-size: 16px;">Order No: ' + orderId + '</p>' +
-        '<p>' + customIntro + '</p>' +
-        '<h3 style="border-bottom: 1px solid #ccc; padding-bottom: 5px; color: #444; margin-top: 30px;">Order Summary</h3>' +
-        '<table style="width: 100%; border-collapse: collapse; margin-bottom: 30px;">' +
-          '<thead>' +
-            '<tr style="background: #2563eb; color: white;">' +
-              '<th style="padding: 8px; text-align: left;">Item</th>' +
-              '<th style="padding: 8px; text-align: left;">Price</th>' +
-              '<th style="padding: 8px; text-align: left;">Qty</th>' +
-              '<th style="padding: 8px; text-align: left;">Subtotal</th>' +
-            '</tr>' +
-          '</thead>' +
-          '<tbody>' + itemListHtml + '</tbody>' +
-          '<tfoot>' +
-            '<tr>' +
-              '<td colspan="3" style="padding: 10px; text-align: right; font-weight: bold; border-top: 2px solid #ccc;">Total:</td>' +
-              '<td style="padding: 10px; font-weight: bold; color: #2563eb; border-top: 2px solid #ccc;">$' + parseFloat(totalAmount).toFixed(2) + '</td>' +
-            '</tr>' +
-          '</tfoot>' +
-        '</table>' +
-        '<p style="font-size: 12px; color: #666; margin-top: 20px; border-top: 1px solid #eee; padding-top: 10px;">' + customFooter + '</p>' +
-      '</div>';
+      '<!DOCTYPE html>' +
+      '<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">' +
+      '<title>' + _escapeEmailHtml(subjectText) + '</title></head>' +
+      '<body style="margin:0;padding:0;background-color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Arial,sans-serif;color:#1f2937;">' +
+      '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">' + _escapeEmailHtml(preheaderText) + '</div>' +
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f3f4f6;padding:24px 12px;">' +
+        '<tr><td align="center">' +
+          '<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;">' +
+            '<tr><td style="background-color:' + accentColor + ';padding:20px 24px;color:#ffffff;">' +
+              '<div style="font-size:12px;letter-spacing:0.04em;text-transform:uppercase;opacity:0.9;">' + _escapeEmailHtml(safeStoreName) + '</div>' +
+              '<h1 style="margin:6px 0 0 0;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">' + _escapeEmailHtml(titleText) + '</h1>' +
+            '</td></tr>' +
+            '<tr><td style="padding:24px;">' +
+              '<p style="margin:0 0 4px 0;font-size:14px;color:#374151;"><strong>Order Reference:</strong> ' + _escapeEmailHtml(orderId) + '</p>' +
+              '<p style="margin:0 0 18px 0;font-size:13px;color:#6b7280;"><strong>Date:</strong> ' + _escapeEmailHtml(sentAtStr) + '</p>' +
+              '<p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#1f2937;">' + introHtml + '</p>' +
+              '<h2 style="margin:0 0 10px 0;font-size:15px;font-weight:700;color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px;">Order Summary</h2>' +
+              '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:20px;">' +
+                '<thead><tr style="background-color:#f9fafb;">' +
+                  '<th style="padding:10px 8px;text-align:left;font-size:12px;text-transform:uppercase;color:#6b7280;border-bottom:1px solid #d1d5db;">Item</th>' +
+                  '<th style="padding:10px 8px;text-align:right;font-size:12px;text-transform:uppercase;color:#6b7280;border-bottom:1px solid #d1d5db;">Price</th>' +
+                  '<th style="padding:10px 8px;text-align:center;font-size:12px;text-transform:uppercase;color:#6b7280;border-bottom:1px solid #d1d5db;">Qty</th>' +
+                  '<th style="padding:10px 8px;text-align:right;font-size:12px;text-transform:uppercase;color:#6b7280;border-bottom:1px solid #d1d5db;">Subtotal</th>' +
+                '</tr></thead>' +
+                '<tbody>' + itemRowsHtml + '</tbody>' +
+                '<tfoot><tr>' +
+                  '<td colspan="3" style="padding:12px 8px;text-align:right;font-size:15px;font-weight:700;color:#111827;border-top:2px solid #d1d5db;">Total</td>' +
+                  '<td style="padding:12px 8px;text-align:right;font-size:16px;font-weight:700;color:' + accentColor + ';border-top:2px solid #d1d5db;">$' + formattedTotal + '</td>' +
+                '</tr></tfoot>' +
+              '</table>' +
+              '<div style="padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;line-height:1.5;color:#4b5563;">' +
+                '<p style="margin:0 0 8px 0;">' + footerHtml + '</p>' +
+                '<p style="margin:0;font-size:12px;color:#6b7280;">' + _escapeEmailHtml(contactLinePlain) + '</p>' +
+              '</div>' +
+            '</td></tr>' +
+          '</table>' +
+        '</td></tr>' +
+      '</table>' +
+      '</body></html>';
 
-    MailApp.sendEmail({ to: email, subject: "Order Update: " + orderId + " - " + store.name, htmlBody: htmlBody });
+    var displaySenderName = (safeStoreName + " Fundraising").replace(/[\r\n<>"]/g, "").slice(0, 64);
+    var mailOptions = {
+      to: recipient,
+      subject: subjectText,
+      body: plainBody,
+      htmlBody: htmlBody,
+      name: displaySenderName
+    };
+    if (senderEmail) {
+      mailOptions.replyTo = senderEmail;
+    }
+
+    MailApp.sendEmail(mailOptions);
     return "Sent";
   } catch (e) {
-    return "Failed: " + e.toString();
+    return "Failed: " + (e && e.message ? e.message : String(e));
   }
+}
+
+function sendTestEmail(toEmail, eventId) {
+  var recipient = _sanitizeEmail(toEmail);
+  if (!recipient) throw new Error("Please enter a valid recipient email address.");
+  var config = getMasterConfig(false);
+  var store = (eventId && config.stores.find(function (s) { return s.id === eventId; })) ||
+    (config.stores && config.stores[0]) ||
+    { name: "Fundraising Hub", emailProcessing: "", emailConfirmed: "", emailFooter: "", supportWhatsApp: "" };
+
+  var status = _sendOrderEmail(
+    recipient,
+    "TEST01_" + store.name,
+    "Admin Test",
+    [{ name: "Sample Charity Item", price: 10.00, qty: 1 }],
+    10.00,
+    store,
+    'CONFIRMED'
+  );
+  var diag = _getEmailDiagnostics();
+  return {
+    emailStatus: status,
+    recipient: recipient,
+    remainingDailyQuota: diag.remainingDailyQuota,
+    senderEmail: diag.senderEmail
+  };
 }
 
 function getOrders(eventId) {
@@ -1433,9 +1630,10 @@ function editOrder(eventId, orderId, updatedData) {
 
     SpreadsheetApp.flush();
 
-    if (email && email.includes('@') && updatedData.sendEmailType !== 'NONE') {
+    var cleanEmail = _sanitizeEmail(email);
+    if (cleanEmail && updatedData.sendEmailType !== 'NONE') {
       emailPayload = {
-        email: email,
+        email: cleanEmail,
         customer: updatedData.customer,
         items: items,
         total: updatedData.total,
@@ -1465,7 +1663,10 @@ function resendOrderEmail(eventId, orderId) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) throw new Error("No orders found.");
 
-  var data = sheet.getRange(2, 1, lastRow - 1, 14).getValues();
+  var headerRow = _ensureOrderSheetHeaders(sheet);
+  var cols = _getOrderColMap(headerRow);
+  var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 15);
+  var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
   var cleanTargetId = String(orderId).trim();
 
   var customerName = "";
@@ -1475,29 +1676,30 @@ function resendOrderEmail(eventId, orderId) {
   var totalAmount = 0;
 
   for (var i = 0; i < data.length; i++) {
-    if (String(data[i][0] || "").trim() === cleanTargetId) {
-      if (!customerName) customerName = data[i][6];
-      if (!email) email = data[i][8];
-      if (data[i][13] === true || String(data[i][13]).toLowerCase() === 'true') isPaid = true;
-      var itemPrice = parseFloat(data[i][3]) || 0;
-      var itemQty = parseInt(data[i][4], 10) || 0;
-      var itemTotal = parseFloat(data[i][5]) || (itemPrice * itemQty);
-      items.push({ name: data[i][2], price: itemPrice, qty: itemQty });
+    if (String(data[i][cols.idCol] || "").trim() === cleanTargetId) {
+      if (!customerName && data[i][cols.custCol]) customerName = String(data[i][cols.custCol]).trim();
+      if (!email && data[i][cols.emailCol]) email = _sanitizeEmail(data[i][cols.emailCol]);
+      if (data[i][cols.payCol] === true || String(data[i][cols.payCol]).toLowerCase() === 'true' || String(data[i][cols.payCol]).toLowerCase() === 'yes') isPaid = true;
+      var itemPrice = parseFloat(data[i][cols.priceCol]) || 0;
+      var itemQty = parseInt(data[i][cols.qtyCol], 10) || 0;
+      var itemTotal = parseFloat(data[i][cols.totalCol]) || (itemPrice * itemQty);
+      items.push({ name: data[i][cols.itemCol], price: itemPrice, qty: itemQty });
       totalAmount += itemTotal;
     }
   }
 
   if (items.length === 0) throw new Error("Order ID not found.");
-  if (!email || !email.includes('@')) throw new Error("No valid email address found for this order.");
+  if (!email) throw new Error("No valid email address found for this order.");
 
   var config = getMasterConfig(false);
   var store = config.stores.find(function (s) { return s.id === eventId; });
   var emailStatus = _sendOrderEmail(email, orderId, customerName, items, totalAmount, store, isPaid ? 'CONFIRMED' : 'PROCESSING');
-  return { emailStatus: emailStatus };
+  return { emailStatus: emailStatus, recipient: email };
 }
 
 function updateOrderPaymentStatus(eventId, orderId, isConfirmed, sendEmail) {
   var emailInfo = null;
+  var missingEmailReason = null;
 
   _withScriptLock(function () {
     var sheetId = getSheetIdForEvent(eventId);
@@ -1507,15 +1709,13 @@ function updateOrderPaymentStatus(eventId, orderId, isConfirmed, sendEmail) {
     if (lastRow < 2) throw new Error("No orders found.");
 
     var headerRow = _ensureOrderSheetHeaders(sheet);
-    var payCol = headerRow.findIndex(function (h) { return /payment.*confirm|paid/i.test(String(h).trim()); }) + 1;
-    if (payCol <= 0) payCol = 14;
-    var idCol = headerRow.findIndex(function (h) { return /order\s*id/i.test(String(h).trim()); }) + 1;
-    if (idCol <= 0) idCol = 1;
+    var cols = _getOrderColMap(headerRow);
+    var payColNum = cols.payCol + 1;
 
     var numRows = lastRow - 1;
-    var lastCol = Math.max(sheet.getLastColumn(), 15);
+    var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 15);
     var data = sheet.getRange(2, 1, numRows, lastCol).getValues();
-    var payColRange = sheet.getRange(2, payCol, numRows, 1);
+    var payColRange = sheet.getRange(2, payColNum, numRows, 1);
     var payColVals = payColRange.getValues();
 
     var found = false;
@@ -1526,17 +1726,20 @@ function updateOrderPaymentStatus(eventId, orderId, isConfirmed, sendEmail) {
     var email = "";
 
     for (var i = 0; i < numRows; i++) {
-      if (String(data[i][idCol - 1]).trim() === cleanTargetId) {
+      if (String(data[i][cols.idCol] || "").trim() === cleanTargetId) {
         payColVals[i][0] = Boolean(isConfirmed);
         found = true;
-        if (!customerName) customerName = data[i][6];
-        if (!email) email = data[i][8];
+        if (!customerName && data[i][cols.custCol]) customerName = String(data[i][cols.custCol]).trim();
+        if (!email && data[i][cols.emailCol]) email = _sanitizeEmail(data[i][cols.emailCol]);
+        var itemPrice = parseFloat(data[i][cols.priceCol]) || 0;
+        var itemQty = parseInt(data[i][cols.qtyCol], 10) || 0;
+        var itemTotal = parseFloat(data[i][cols.totalCol]) || (itemPrice * itemQty);
         cart.push({
-          name: data[i][2],
-          price: parseFloat(data[i][3]) || 0,
-          qty: parseInt(data[i][4], 10) || 0
+          name: data[i][cols.itemCol],
+          price: itemPrice,
+          qty: itemQty
         });
-        totalAmount += parseFloat(data[i][5]) || 0;
+        totalAmount += itemTotal;
       }
     }
 
@@ -1544,12 +1747,16 @@ function updateOrderPaymentStatus(eventId, orderId, isConfirmed, sendEmail) {
     payColRange.setValues(payColVals);
     SpreadsheetApp.flush();
 
-    if (isConfirmed && sendEmail && email && email.includes('@')) {
-      emailInfo = { email: email, customerName: customerName, cart: cart, totalAmount: totalAmount };
+    if (isConfirmed && sendEmail) {
+      if (email) {
+        emailInfo = { email: email, customerName: customerName, cart: cart, totalAmount: totalAmount };
+      } else {
+        missingEmailReason = "Not Sent: No valid customer email address recorded for this order.";
+      }
     }
   });
 
-  var emailStatus = "Not Sent";
+  var emailStatus = missingEmailReason || "Not Sent";
   if (emailInfo) {
     var config = getMasterConfig(false);
     var store = config.stores.find(function (s) { return s.id === eventId; });
@@ -1560,7 +1767,7 @@ function updateOrderPaymentStatus(eventId, orderId, isConfirmed, sendEmail) {
     }
   }
 
-  return { success: true, emailStatus: emailStatus };
+  return { success: true, emailStatus: emailStatus, recipient: emailInfo ? emailInfo.email : "" };
 }
 
 function getOrCreateVendorFolder(eventId) {
@@ -1657,6 +1864,8 @@ function updateOrderProof(eventId, orderId, customerName, email, paymentProofBas
 
   var cart = [];
   var totalAmount = 0;
+  var resolvedEmail = _sanitizeEmail(email);
+  var resolvedCustomer = String(customerName || "").trim();
 
   _withScriptLock(function () {
     var sheetId = getSheetIdForEvent(eventId);
@@ -1665,54 +1874,64 @@ function updateOrderProof(eventId, orderId, customerName, email, paymentProofBas
     var lastRow = sheet.getLastRow();
     if (lastRow < 2) throw new Error("Order not found");
 
-    var lastCol = Math.max(sheet.getLastColumn(), 15);
-    var range = sheet.getRange(2, 1, lastRow - 1, lastCol);
-    var data = range.getValues();
+    var headerRow = _ensureOrderSheetHeaders(sheet);
+    var cols = _getOrderColMap(headerRow);
+    var numRows = lastRow - 1;
+    var lastCol = Math.max(sheet.getLastColumn(), headerRow.length, 15);
+    var data = sheet.getRange(2, 1, numRows, lastCol).getValues();
     var cleanTargetId = String(orderId).trim();
 
     var verified = false;
     var modified = false;
 
     for (var i = 0; i < data.length; i++) {
-      if (String(data[i][0] || "").trim() === cleanTargetId) {
+      if (String(data[i][cols.idCol] || "").trim() === cleanTargetId) {
+        var rowEmail = _sanitizeEmail(data[i][cols.emailCol]);
+        var rowCustomer = String(data[i][cols.custCol] || "").trim();
+        if (!resolvedEmail && rowEmail) resolvedEmail = rowEmail;
+        if (!resolvedCustomer && rowCustomer) resolvedCustomer = rowCustomer;
+
         if (!verified) {
-          var isPaid = data[i][13] === true || String(data[i][13]).toLowerCase() === 'true';
+          var isPaid = data[i][cols.payCol] === true || String(data[i][cols.payCol]).toLowerCase() === 'true';
           if (isPaid) throw new Error("Payment for this order is already confirmed.");
-          var isRetailBlank = store.eventType === 'retail' || (!data[i][8] && !String(data[i][7] || "").replace(/^'/, ''));
-          if (!isRetailBlank && !_verifyOrderOwnership(eventId, cleanTargetId, orderToken, data[i][8], data[i][7], email, contact)) {
+          var isRetailBlank = store.eventType === 'retail' || (!rowEmail && !String(data[i][cols.contactCol] || "").replace(/^'/, ''));
+          if (!isRetailBlank && !_verifyOrderOwnership(eventId, cleanTargetId, orderToken, data[i][cols.emailCol], data[i][cols.contactCol], resolvedEmail, contact)) {
             throw new Error("Unable to verify order ownership.");
           }
           verified = true;
         }
-        if (email && email.includes('@')) data[i][8] = email;
-        data[i][9] = imageUrl;
-        data[i][10] = "Pending";
+        if (resolvedEmail) data[i][cols.emailCol] = resolvedEmail;
+        data[i][cols.imgCol] = imageUrl;
+        data[i][cols.statusCol] = "Pending";
         modified = true;
 
+        var itemPrice = parseFloat(data[i][cols.priceCol]) || 0;
+        var itemQty = parseInt(data[i][cols.qtyCol], 10) || 0;
+        var itemTotal = parseFloat(data[i][cols.totalCol]) || (itemPrice * itemQty);
         cart.push({
-          name: data[i][2],
-          price: parseFloat(data[i][3]) || 0,
-          qty: parseInt(data[i][4], 10) || 0
+          name: data[i][cols.itemCol],
+          price: itemPrice,
+          qty: itemQty
         });
-        totalAmount += parseFloat(data[i][5]) || 0;
+        totalAmount += itemTotal;
       }
     }
 
     if (!modified || cart.length === 0) throw new Error("Order not found");
 
-    // Batch update columns 9..11 (Email, Image URL, Status) in 1 RPC
-    var patchRange = sheet.getRange(2, 9, data.length, 3);
-    var patchVals = data.map(function (r) { return [r[8], r[9], r[10]]; });
-    patchRange.setValues(patchVals);
+    // Batch update dynamic email, receipt, and status columns safely
+    sheet.getRange(2, cols.emailCol + 1, numRows, 1).setValues(data.map(function (r) { return [r[cols.emailCol]]; }));
+    sheet.getRange(2, cols.imgCol + 1, numRows, 1).setValues(data.map(function (r) { return [r[cols.imgCol]]; }));
+    sheet.getRange(2, cols.statusCol + 1, numRows, 1).setValues(data.map(function (r) { return [r[cols.statusCol]]; }));
     SpreadsheetApp.flush();
   });
 
   var emailStatus = "Not Sent";
-  if (email && email.includes('@')) {
-    emailStatus = _sendOrderEmail(email, orderId, customerName, cart, totalAmount, store, 'PROCESSING');
+  if (resolvedEmail) {
+    emailStatus = _sendOrderEmail(resolvedEmail, orderId, resolvedCustomer, cart, totalAmount, store, 'PROCESSING');
   }
 
-  return { success: true, imageUrl: imageUrl, emailStatus: emailStatus };
+  return { success: true, imageUrl: imageUrl, emailStatus: emailStatus, recipient: resolvedEmail };
 }
 
 function checkPendingOrders(ordersToCheck) {

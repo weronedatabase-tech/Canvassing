@@ -763,8 +763,8 @@ export async function handlePaymentSubmit(e, orderId, name, emailParam) {
   const res = await apiCall('UPDATE_ORDER_PROOF', {
     eventId: State.activeStoreId,
     orderId,
-    customerName: name,
-    email,
+    customerName: name || po?.name || '',
+    email: email || po?.email || '',
     contact: po?.contact || '',
     orderToken: po?.orderToken || '',
     paymentProofBase64,
@@ -774,20 +774,35 @@ export async function handlePaymentSubmit(e, orderId, name, emailParam) {
   sessionStorage.removeItem('currentOrderRef');
   savePendingOrders(getPendingOrders().filter((p) => p.orderId !== orderId));
 
+  const finalRecipient = res.recipient || email || po?.email || '';
   if (res.emailStatus && res.emailStatus.startsWith('Failed')) {
-    customAlert('Payment submitted, but failed to send confirmation email: ' + res.emailStatus);
+    customAlert('Payment proof submitted, but failed to send confirmation email: ' + res.emailStatus);
+  } else if (finalRecipient && res.emailStatus && res.emailStatus !== 'Sent') {
+    customAlert('Payment proof submitted, but confirmation email was not sent (' + res.emailStatus + ').');
   }
 
-  window.Router.navigate('success', { orderId, email, emailStatus: res.emailStatus });
+  window.Router.navigate('success', { orderId, email: finalRecipient, emailStatus: res.emailStatus || 'Not Sent' });
 }
 
 export async function renderSuccess(container, params) {
+  const emailSent = params.emailStatus === 'Sent';
+  const emailFailed = params.emailStatus && params.emailStatus !== 'Sent' && params.emailStatus !== 'Not Sent';
+  let emailNoteHtml = '';
+  if (params.email) {
+    if (emailSent) {
+      emailNoteHtml = `<p class="text-sm text-emerald-700 dark:text-emerald-400 font-semibold mb-6"><i class="fas fa-envelope-circle-check mr-1"></i> Confirmation email sent to ${escapeHTML(params.email)}</p>`;
+    } else if (emailFailed) {
+      emailNoteHtml = `<p class="text-sm text-amber-700 dark:text-amber-400 font-semibold mb-6 max-w-md"><i class="fas fa-exclamation-triangle mr-1"></i> Your order was saved, but the confirmation email could not be sent (${escapeHTML(params.emailStatus)}).</p>`;
+    } else {
+      emailNoteHtml = `<p class="text-sm text-gray-600 dark:text-gray-400 mb-6">Order recorded for ${escapeHTML(params.email)}</p>`;
+    }
+  }
   container.innerHTML = `
     <div class="p-6 fade-in flex flex-col items-center justify-center min-h-[60vh] text-center">
       <div class="bg-green-100 dark:bg-green-900 p-4 rounded-full mb-4"><i class="fas fa-check text-4xl text-green-600 dark:text-green-400"></i></div>
       <h2 class="text-2xl font-bold mb-2">Order Submitted!</h2>
       <p class="mb-4">Order ID: <span class="font-mono font-bold">${escapeHTML(params.orderId)}</span></p>
-      ${params.email ? `<p class="text-sm text-gray-600 dark:text-gray-400 mb-6">Confirmation sent to ${escapeHTML(params.email)}</p>` : ''}
+      ${emailNoteHtml}
       <button onclick="Router.navigate('landing')" class="text-blue-600 font-bold hover:underline">Back to Home</button>
     </div>
   `;

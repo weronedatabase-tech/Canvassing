@@ -353,7 +353,7 @@ export async function updateOrdPaymentStatus(eventId, orderId, isConfirmed, chec
   updateBadgeStyles(badge, isConfirmed);
 
   try {
-    await apiCall('ADMIN_UPDATE_ORDER_PAYMENT', { eventId, orderId, isConfirmed, sendEmail }, !sendEmail);
+    const res = await apiCall('ADMIN_UPDATE_ORDER_PAYMENT', { eventId, orderId, isConfirmed, sendEmail }, !sendEmail);
     if (isConfirmed) {
       const next = getPendingOrders().filter((p) => p.orderId !== orderId);
       savePendingOrders(next);
@@ -363,7 +363,14 @@ export async function updateOrdPaymentStatus(eventId, orderId, isConfirmed, chec
     if (card) card.setAttribute('data-payment', isConfirmed ? 'paid' : 'unpaid');
     filterAdminOrders();
     refreshSummaryPanel(eventId);
-    if (sendEmail) showToast('Payment confirmed & email sent', 'success');
+
+    if (sendEmail) {
+      if (res && res.emailStatus === 'Sent') {
+        showToast(`Payment confirmed & email sent${res.recipient ? ` to ${res.recipient}` : ''}`, 'success');
+      } else {
+        customAlert(`Payment was marked confirmed, but the email could not be sent:\n${res?.emailStatus || 'Unknown error'}`);
+      }
+    }
   } catch {
     if (checkboxElem) checkboxElem.checked = !isConfirmed;
     updateBadgeStyles(badge, !isConfirmed);
@@ -603,7 +610,7 @@ export async function submitAdminEditOrder(eventId, orderId) {
 
   showLoading(true, 'Updating order...');
   try {
-    await apiCall('ADMIN_EDIT_ORDER', { eventId, orderId, updatedData }, true);
+    const res = await apiCall('ADMIN_EDIT_ORDER', { eventId, orderId, updatedData }, true);
     if (order) {
       order.customer = customer;
       order.contact = contact;
@@ -615,7 +622,11 @@ export async function submitAdminEditOrder(eventId, orderId) {
     }
     sortAndRenderAdminOrders(eventId);
     refreshSummaryPanel(eventId);
-    customAlert('Order updated successfully!');
+    if (sendEmailType !== 'NONE' && res && res.emailStatus && res.emailStatus !== 'Sent') {
+      customAlert(`Order updated, but email was not sent:\n${res.emailStatus}`);
+    } else {
+      customAlert('Order updated successfully!');
+    }
   } finally {
     showLoading(false);
   }

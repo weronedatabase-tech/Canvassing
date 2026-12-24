@@ -458,14 +458,20 @@ app.get('/local-drive/folders/:id', (req, res) => renderFolderPage(req.params.id
 app.get('/local-drive/emails', (req, res) => {
   const emails = driveStore.readSentEmails();
   const bodyHtml = emails.length === 0
-    ? '<div class="card" style="padding:24px;color:#94a3b8;">No simulated emails sent yet. Confirming payment or resending an order email in the Admin Dashboard will record emails here without sending real mail.</div>'
+    ? '<div class="card" style="padding:24px;color:#94a3b8;">No simulated emails sent yet. Uploading a payment receipt, confirming payment, or sending a test email will record emails here without sending real mail.</div>'
     : `<div class="card">${emails.map(m => `
         <div class="email-card">
-          <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div><strong>To:</strong> <code>${escapeHtml(m.to)}</code> &nbsp;|&nbsp; <strong>Subject:</strong> ${escapeHtml(m.subject)}</div>
+          <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px;">
+            <div>
+              <strong>To:</strong> <code>${escapeHtml(m.to)}</code>
+              ${m.fromName ? `&nbsp;|&nbsp; <strong>From Name:</strong> <code>${escapeHtml(m.fromName)}</code>` : ''}
+              ${m.replyTo ? `&nbsp;|&nbsp; <strong>Reply-To:</strong> <code>${escapeHtml(m.replyTo)}</code>` : ''}
+            </div>
             <div style="font-size:12px;color:#94a3b8;">${escapeHtml(new Date(m.timestamp).toLocaleString())}</div>
           </div>
+          <div style="margin-bottom:8px;"><strong>Subject:</strong> ${escapeHtml(m.subject)}</div>
           <div class="email-body">${m.htmlBody || ''}</div>
+          ${m.textBody ? `<details style="margin-top:8px;font-size:12px;color:#94a3b8;"><summary style="cursor:pointer;font-weight:700;">View Plain-Text MIME Part (Anti-Spam Fallback)</summary><pre style="white-space:pre-wrap;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;margin-top:6px;">${escapeHtml(m.textBody)}</pre></details>` : ''}
         </div>
       `).join('')}</div>`;
   res.send(renderLocalDriveShell(`Simulated Sent Emails (${emails.length})`, bodyHtml));

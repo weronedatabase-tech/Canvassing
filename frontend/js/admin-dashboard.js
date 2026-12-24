@@ -64,6 +64,9 @@ export async function handleAdminLogin(e) {
     if (json.emailQuota !== null && json.emailQuota !== undefined) {
       State.emailQuota = json.emailQuota;
     }
+    State.emailAuthorized = json.emailAuthorized !== false;
+    State.emailError = json.emailError || null;
+    State.senderEmail = json.senderEmail || '';
     LiveSync.refreshAuth();
     await window.Router.navigate('admin_dashboard');
   } catch (err) {
@@ -81,29 +84,57 @@ export async function renderAdminDashboard(container, forceRefresh = false) {
   if (!State.adminToken) return window.Router.navigate('admin_login');
   const config = await loadMasterConfig(forceRefresh);
 
-  // Fetch email quota asynchronously if not yet known
-  if (State.emailQuota === null || forceRefresh) {
-    apiCall('ADMIN_GET_QUOTA', { _silent: true }, true)
-      .then((q) => {
-        if (q && q.remainingDailyQuota !== undefined) {
-          State.emailQuota = q.remainingDailyQuota;
-          const badge = document.getElementById('emailQuotaBadge');
-          if (badge) {
-            badge.textContent = `Email Quota: ${q.remainingDailyQuota}/day`;
-            badge.classList.remove('hidden');
-          }
+  // Fetch email quota & authorization status asynchronously
+  apiCall('ADMIN_GET_QUOTA', { _silent: true }, true)
+    .then((q) => {
+      if (!q) return;
+      State.emailAuthorized = q.authorized !== false;
+      State.emailError = q.error || null;
+      State.senderEmail = q.senderEmail || '';
+      if (q.remainingDailyQuota !== null && q.remainingDailyQuota !== undefined) {
+        State.emailQuota = q.remainingDailyQuota;
+      }
+      const badge = document.getElementById('emailQuotaBadge');
+      const warnBox = document.getElementById('emailAuthWarning');
+      if (badge) {
+        if (State.emailAuthorized) {
+          badge.innerHTML = `<i class="fas fa-envelope-open-text"></i> Email Quota: ${State.emailQuota ?? '--'}/day`;
+          badge.classList.remove('hidden');
+        } else {
+          badge.innerHTML = `<i class="fas fa-exclamation-triangle"></i> Email Not Authorized`;
+          badge.className = 'inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300 border border-red-300 dark:border-red-800';
         }
-      })
-      .catch(() => {});
-  }
+      }
+      if (warnBox) {
+        if (!State.emailAuthorized) {
+          warnBox.classList.remove('hidden');
+          const errSpan = warnBox.querySelector('[data-mail-err]');
+          if (errSpan) errSpan.textContent = State.emailError || 'MailApp permission required.';
+        } else {
+          warnBox.classList.add('hidden');
+        }
+      }
+    })
+    .catch(() => {});
 
   container.innerHTML = `
     <div class="p-0 sm:p-4 fade-in pb-16">
       <div class="flex flex-wrap justify-between items-center gap-2 mb-5 px-3 sm:px-0 pt-3 sm:pt-0">
         <h2 class="text-2xl font-display font-bold">Dashboard</h2>
-        <span id="emailQuotaBadge" class="${State.emailQuota === null ? 'hidden' : ''} inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-          <i class="fas fa-envelope-open-text"></i> Email Quota: ${State.emailQuota ?? '--'}/day
-        </span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="emailQuotaBadge" class="${State.emailQuota === null ? 'hidden' : ''} inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            <i class="fas fa-envelope-open-text"></i> Email Quota: ${State.emailQuota ?? '--'}/day
+          </span>
+          <button type="button" id="sendTestEmailBtn" onclick="adminSendTestEmailPrompt()" class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 border border-gray-300 dark:border-gray-700 transition-colors">
+            <i class="fas fa-paper-plane text-blue-600 dark:text-blue-400"></i> Test Email
+          </button>
+        </div>
+      </div>
+
+      <div id="emailAuthWarning" class="${State.emailAuthorized === false ? '' : 'hidden'} mb-4 mx-3 sm:mx-0 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-800 dark:text-red-200">
+        <p class="font-bold mb-1"><i class="fas fa-exclamation-triangle mr-1"></i> Google Apps Script Email Permission Required</p>
+        <p>Automated emails cannot be sent until the script owner authorizes <code>MailApp</code>. Open the Google Apps Script editor for this project and run <code>forceEmailAuthorization()</code> once, then re-authorize permissions.</p>
+        <p class="mt-1 font-mono opacity-80" data-mail-err>${escapeHTML(State.emailError || '')}</p>
       </div>
 
       <div class="mb-5 bg-white dark:bg-[#111] p-3 sm:p-5 sm:rounded-2xl shadow-sm border-y sm:border border-gray-400 dark:border-gray-800">
@@ -204,6 +235,22 @@ export async function createNewStorePrompt() {
     await apiCall('ADMIN_CREATE_STORE', { name: name.trim() });
     renderAdminDashboard(document.getElementById('app-container'), true);
   }
+}
+
+export async function adminSendTestEmailPrompt() {
+  const toEmail = prompt('Enter recipient email address to send a GAS test email:', State.senderEmail || '');
+  if (!toEmail || !toEmail.trim()) return;
+  try {
+    const res = await apiCall('ADMIN_TEST_EMAIL', { toEmail: toEmail.trim() });
+    if (res && res.emailStatus === 'Sent') {
+      if (res.remainingDailyQuota !== null && res.remainingDailyQuota !== undefined) {
+        State.emailQuota = res.remainingDailyQuota;
+      }
+      customAlert(`Test email sent to ${res.recipient}! Remaining daily quota: ${res.remainingDailyQuota ?? '--'}/day.`);
+    } else {
+      customAlert(`Test email failed:\n${res?.emailStatus || 'Unknown error'}`);
+    }
+  } catch (e) {}
 }
 
 export async function toggleStoreStatus(storeId, isOpen) {

@@ -511,7 +511,10 @@ app.post('/api/admin/login', async (req, res) => {
       message: 'Login successful',
       token: json.token || null,
       expiresAt: json.expiresAt || null,
-      emailQuota: json.emailQuota ?? null
+      emailQuota: json.emailQuota ?? null,
+      emailAuthorized: json.emailAuthorized !== false,
+      emailError: json.emailError || null,
+      senderEmail: json.senderEmail || ''
     });
   } catch (error) {
     console.error('Admin Login Proxy Error:', error);
@@ -660,7 +663,7 @@ app.post('/api/gas', async (req, res) => {
     }
 
     // 3. ALL OTHER READS (direct) vs WRITES (serialized via FIFO queue)
-    const isReadOnly = action === 'CHECK_PENDING_ORDERS' || action === 'LOOKUP_ORDER' || action === 'ADMIN_GET_QUOTA' || action === 'ADMIN_GET_VENDOR_FOLDER' || action === 'VERIFY_ADMIN_TOKEN';
+    const isReadOnly = action === 'CHECK_PENDING_ORDERS' || action === 'LOOKUP_ORDER' || action === 'ADMIN_GET_QUOTA' || action === 'ADMIN_TEST_EMAIL' || action === 'ADMIN_GET_VENDOR_FOLDER' || action === 'VERIFY_ADMIN_TOKEN';
     const data = isReadOnly
       ? await callGasJson(payload)
       : await gasWriteQueue.enqueue(() => callGasJson(payload));

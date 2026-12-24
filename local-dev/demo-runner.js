@@ -233,10 +233,26 @@
       submitBtn.click();
       await waitNotLoading();
 
-      // Step 5: PayNow QR + Configurable Support WhatsApp
-      updateHud(5, totalSteps, 'Lazy-Loaded PayNow QR + Custom Support WhatsApp', 'QRious loaded dynamically on demand; Support WhatsApp read from Stores_Registry.');
+      // Step 5: PayNow QR + Upload Receipt -> Triggers Order Confirmation Email
+      updateHud(5, totalSteps, 'PayNow QR + Submitting Receipt (Order Confirmation Email)', 'Uploading receipt triggers GAS UPDATE_ORDER_PROOF and sends a multipart Order Confirmation email.');
       await waitFor('#qrCanvas');
-      await sleep(1600);
+      await sleep(900);
+      const proofInput = document.getElementById('paymentProof');
+      if (proofInput && typeof DataTransfer !== 'undefined') {
+        const dt = new DataTransfer();
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        dt.items.add(new File([bytes], 'demo_paynow_receipt.png', { type: 'image/png' }));
+        proofInput.files = dt.files;
+        proofInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const submitPayBtn = document.getElementById('submitPaymentBtn');
+      if (submitPayBtn) {
+        highlightEl(submitPayBtn);
+        await sleep(500);
+        submitPayBtn.click();
+        await waitNotLoading();
+        await sleep(1400);
+      }
 
       // Step 6: Admin Login (Signed Session Token + Live WS Presence + Quota)
       updateHud(6, totalSteps, 'Admin Login (Signed HMAC Token + Live WS)', 'Authenticating via /api/admin/login — notice the Live WebSocket pill and Email Quota badge.');
@@ -288,15 +304,27 @@
       document.getElementById('ep-cancel')?.click();
       await sleep(400);
 
-      // Step 9: Orders Tab -> Live Counters, Filters, Collection CSV & Summary Sync
-      updateHud(9, totalSteps, 'Enhanced Orders Toolbar & 0ms Optimistic Sync', 'Showing live counters, receipt/type filters, Collection CSV & Print Checklist, and Demo Reviewer order.');
+      // Step 9: Orders Tab -> Confirm Payment & Send Payment Received Email
+      updateHud(9, totalSteps, 'Confirming Payment & Sending Payment Received Email', 'Toggling PAYMENT on Demo Reviewer order and sending the multipart Payment Received email via GAS.');
       const ordersTab = document.getElementById('tab-orders');
       highlightEl(ordersTab);
       ordersTab.click();
       await sleep(900);
-      const statsBar = document.getElementById('ordersLiveStatsBar');
-      if (statsBar) highlightEl(statsBar);
-      await sleep(1100);
+      const demoCard = Array.from(document.querySelectorAll('.order-card')).find((el) => el.textContent.includes('Demo Reviewer'));
+      if (demoCard) {
+        const payCb = demoCard.querySelector('.payment-cb');
+        if (payCb && !payCb.checked) {
+          highlightEl(demoCard.querySelector('.payment-badge'));
+          await sleep(500);
+          payCb.click();
+          const sendBtn = await waitFor('#pc-send');
+          highlightEl(sendBtn);
+          await sleep(600);
+          sendBtn.click();
+          await waitNotLoading();
+          await sleep(1200);
+        }
+      }
 
       // Step 10: Summary Tab
       updateHud(10, totalSteps, 'Live Sales Summary & Vendor Export', 'Viewing real-time revenue breakdown synced with Local Google Sheets.');
